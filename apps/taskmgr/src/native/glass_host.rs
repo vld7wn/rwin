@@ -132,7 +132,7 @@ impl Surface {
     pub(super) fn width(&self)->i32 {self.stripe.width}
     pub(super) fn step()->i32 {STRIPE_HEIGHT}
     pub(super) fn prepare(&mut self,frame:&GlassFrame,y:i32,height:i32) {
-        self.y=y;self.rows=(height-y).min(STRIPE_HEIGHT).max(0);
+        self.y=y;self.rows=(height-y).clamp(0,STRIPE_HEIGHT);
         let width=self.width() as usize;
         if self.source_width!=frame.width {
             self.xmap=(0..width).map(|x|x*frame.width as usize/width).collect();
