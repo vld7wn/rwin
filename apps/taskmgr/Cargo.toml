@@ -1,0 +1,18 @@
+[package]
+name = "rwin-taskmgr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+rwin-platform = { path = "../../crates/rwin-platform" }
+rwin-ui = { path = "../../crates/rwin-ui" }
+
+[dev-dependencies]
+rwin-platform = { path = "../../crates/rwin-platform" }
+
+[lints]
+workspace = true

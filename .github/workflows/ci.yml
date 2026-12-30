@@ -43,11 +43,59 @@ jobs:
         if: runner.os == 'Windows'
         run: .\target\release\rwin-diagnostics.exe status
 
-      - name: Upload Windows diagnostic executable
+      - name: Native process monitor smoke tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($mode in @('--self-test', '--ui-smoke')) {
+            $p = Start-Process -FilePath "$PWD\target\release\rwin-taskmgr.exe" -ArgumentList $mode -PassThru
+            if (-not $p.WaitForExit(30000)) {
+              $p.Kill()
+              throw "Task manager smoke test timed out: $mode"
+            }
+            if ($p.ExitCode -ne 0) { throw "Task manager smoke test failed: $mode ($($p.ExitCode))" }
+          }
+
+      - name: Verify static runtime and package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC installation not found' }
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) { throw 'dumpbin not found' }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          foreach ($name in @('rwin-diagnostics.exe', 'rwin-taskmgr.exe')) {
+            $exe = "target\release\$name"
+            $imports = & $dumpbin /DEPENDENTS $exe
+            if ($LASTEXITCODE -ne 0) { throw "Failed to inspect $name" }
+            $imports | Write-Output
+            if ($imports -match '(?i)^\s*(vcruntime[^\s]*|msvcp[^\s]*|msvcr[^\s]*|concrt[^\s]*|ucrtbase|api-ms-win-crt-[^\s]*)\.dll\s*$') {
+              throw "Unexpected dynamic C/C++ runtime import: $name"
+            }
+            Copy-Item $exe dist
+          }
+          Copy-Item scripts/discovery/collect-baseline.ps1 dist
+          @(
+            'RWin 0.2.0 preview; unsigned diagnostic tools, read-only.'
+            'Open rwin-taskmgr.exe directly. Use PowerShell for rwin-diagnostics.exe status.'
+            'F2 theme, F3 material, F4 economical polling (3 seconds).'
+            'CPU/memory values unavailable to the current user are displayed as dashes.'
+            'No system replacement or installation is included.'
+            'Source: https://github.com/vld7wn/rwin'
+          ) | Set-Content -Encoding utf8 dist/README.txt
+          Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+
+      - name: Upload Windows preview
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: rwin-diagnostics-windows-x64
-          path: target/release/rwin-diagnostics.exe
+          name: rwin-v0.2.0-windows-x64
+          path: dist/
           if-no-files-found: error
           retention-days: 7

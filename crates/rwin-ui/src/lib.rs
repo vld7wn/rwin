@@ -1,6 +1,8 @@
-//! Renderer-independent RWin visual tokens. No windowing or graphics API yet.
+//! RWin visual tokens and bounded software glass composition.
 
 #![forbid(unsafe_code)]
+
+pub mod glass;
 
 use std::fmt;
 

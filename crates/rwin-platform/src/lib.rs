@@ -1,5 +1,7 @@
 //! Read-only host probe. Native API bindings are confined to the Windows module.
 
+pub mod monitor;
+
 use rwin_core::target::{Architecture, HostInfo};
 
 #[cfg(windows)]
