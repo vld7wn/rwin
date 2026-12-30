@@ -1,0 +1,21 @@
+[package]
+name = "rwin-diagnostics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rwin-diagnostics"
+path = "src/main.rs"
+
+[dependencies]
+rwin-core = { path = "../../crates/rwin-core" }
+rwin-platform = { path = "../../crates/rwin-platform" }
+rwin-ui = { path = "../../crates/rwin-ui" }
+rwin-integration = { path = "../../crates/rwin-integration" }
+
+[lints]
+workspace = true

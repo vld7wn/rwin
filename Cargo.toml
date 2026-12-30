@@ -1,0 +1,23 @@
+[workspace]
+members = [
+    "crates/rwin-core",
+    "crates/rwin-platform",
+    "crates/rwin-ui",
+    "crates/rwin-integration",
+    "apps/diagnostics",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/vld7wn/rwin"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
