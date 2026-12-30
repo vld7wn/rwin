@@ -25,10 +25,12 @@ impl SystemTicks {
 #[derive(Clone, Debug)]
 pub struct RawProcess {
     pub pid: u32,
+    pub parent_pid: u32,
     pub name: String,
     pub threads: u32,
     pub identity_and_ticks: Option<(u64, u64)>,
     pub working_set: Option<u64>,
+    pub private_bytes: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -43,8 +45,12 @@ impl Memory {
     }
 }
 
+#[derive(Clone,Copy,Debug)]
+pub struct SystemInfo {pub logical_processors:u32,pub uptime_ms:u64}
+
 #[derive(Debug)]
 pub struct RawSample {
+    pub system: Option<SystemInfo>,
     pub ticks: Option<SystemTicks>,
     pub memory: Option<Memory>,
     pub processes: Vec<RawProcess>,
@@ -53,15 +59,19 @@ pub struct RawSample {
 #[derive(Clone, Debug)]
 pub struct ProcessRow {
     pub pid: u32,
+    pub parent_pid: u32,
     pub name: String,
     pub threads: u32,
     pub cpu: Option<f64>,
     pub working_set: Option<u64>,
+    pub private_bytes: Option<u64>,
+    pub cpu_ticks: Option<u64>,
     pub key: Option<ProcessKey>,
 }
 
 #[derive(Debug, Default)]
 pub struct Snapshot {
+    pub system: Option<SystemInfo>,
     pub cpu: Option<f64>,
     pub memory: Option<Memory>,
     pub processes: Vec<ProcessRow>,
@@ -93,13 +103,14 @@ impl Sampler {
                 // Accounts for all CPUs. Non-simultaneous samples can differ slightly.
                 Some((elapsed as f64 / total as f64 * 100.0).clamp(0.0, 100.0))
             });
-            ProcessRow { pid: p.pid, name: p.name, threads: p.threads,
-                cpu: process_cpu, working_set: p.working_set,
+            ProcessRow { pid: p.pid, parent_pid:p.parent_pid, name: p.name, threads: p.threads,
+                cpu: process_cpu, working_set: p.working_set, private_bytes:p.private_bytes,
+                cpu_ticks:p.identity_and_ticks.map(|(_,ticks)|ticks),
                 key: p.identity_and_ticks.map(|(creation, _)| ProcessKey {pid: p.pid, creation}) }
         }).collect();
         self.previous_processes = next;
         self.previous_system = raw.ticks;
-        Snapshot { cpu, memory: raw.memory, processes }
+        Snapshot { system:raw.system,cpu, memory: raw.memory, processes }
     }
 
     #[cfg(windows)]
@@ -144,10 +155,10 @@ pub fn terminate_selected(key: ProcessKey, expected_name: &str) -> Result<(), St
 mod tests {
     use super::*;
     fn raw(total: u64, idle: u64, identity: u64, ticks: u64) -> RawSample {
-        RawSample { ticks: Some(SystemTicks { idle, kernel: total, user: 0 }),
+        RawSample { system:Some(SystemInfo{logical_processors:4,uptime_ms:1000}), ticks: Some(SystemTicks { idle, kernel: total, user: 0 }),
             memory: Some(Memory { total: 100, available: 30 }),
-            processes: vec![RawProcess { pid: 7, name: "test.exe".into(), threads: 2,
-                identity_and_ticks: Some((identity, ticks)), working_set: Some(12) }] }
+            processes: vec![RawProcess { pid: 7, parent_pid:5, name: "test.exe".into(), threads: 2,
+                identity_and_ticks: Some((identity, ticks)), working_set: Some(12),private_bytes:Some(8) }] }
     }
     #[test]
     fn first_sample_and_reused_pid_stay_unknown() {
@@ -156,6 +167,10 @@ mod tests {
         let second = s.ingest(raw(200, 80, 1, 30));
         assert_eq!(second.cpu, Some(70.0));
         assert_eq!(second.processes[0].cpu, Some(20.0));
+        assert_eq!(second.processes[0].private_bytes, Some(8));
+        assert_eq!(second.processes[0].cpu_ticks, Some(30));
+        assert_eq!(second.processes[0].parent_pid, 5);
+        assert_eq!(second.system.unwrap().logical_processors,4);
         let reused = s.ingest(raw(300, 100, 2, 60));
         assert_eq!(reused.processes[0].cpu, None);
         assert_eq!(reused.processes[0].key, Some(ProcessKey { pid: 7, creation: 2 }));
@@ -180,7 +195,7 @@ mod tests {
     #[test]
     fn missing_metrics_and_memory_percent() {
         let mut s = Sampler::default();
-        let data = s.ingest(RawSample { ticks: None, memory: None, processes: vec![] });
+        let data = s.ingest(RawSample { system:None,ticks: None, memory: None, processes: vec![] });
         assert!(data.cpu.is_none() && data.memory.is_none());
         assert_eq!(Memory { total: 100, available: 30 }.percent(), Some(70.0));
         assert_eq!(Memory { total: 0, available: 0 }.percent(), None);

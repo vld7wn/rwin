@@ -1,4 +1,4 @@
-//! Single-window GDI host. No embedded browser, GPU dependency or render thread.
+//! Single-window native host. No embedded browser, capture or render thread.
 //! Unsafe calls are confined to this ABI boundary.
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -10,7 +10,9 @@ use rwin_platform::monitor::{Sampler, Snapshot, process_action_allowed, terminat
 use rwin_ui::{Color, Motion, Quality, Theme, ThemeMode};
 use rwin_ui::glass::{GlassFrame, Panel};
 use rwin_ui::history::{HISTORY_LEN, History};
-use crate::view::{Caption, CAPTION_HEIGHT, CAPTION_BUTTON_WIDTH, Sort, View, caption_button, frame_hit};
+mod glass_host;
+use glass_host::{Canvas,Surface};
+use crate::view::{Tab,Caption, CAPTION_HEIGHT, CAPTION_BUTTON_WIDTH, Sort, View, caption_button, frame_hit};
 
 type Handle = *mut c_void;
 type Wparam = usize;
@@ -105,9 +107,9 @@ unsafe extern "system" {
 
 const TIMER: usize = 1;
 const ROW_HEIGHT: i32 = 29;
-const TABLE_Y: i32 = 214;
-const HEADER_Y: i32 = 258;
-const ROWS_Y: i32 = 288;
+const WM_DWMCOMPOSITIONCHANGED:u32=0x031e;
+const WM_SETTINGCHANGE:u32=0x001a;
+const WM_THEMECHANGED:u32=0x031a;
 const FOOTER: i32 = 55;
 const BENCHMARK_DURATION: Duration = Duration::from_secs(60);
 const MARGIN: i32 = 16;
@@ -138,7 +140,7 @@ impl Font {
     fn new(size: i32, weight: i32) -> Self {
         let face = wide("Segoe UI");
         // SAFETY: face is NUL terminated; other parameters are value types.
-        Self(unsafe { CreateFontW(-size, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr()) })
+        Self(unsafe { CreateFontW(-size, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, face.as_ptr()) })
     }
 }
 impl Drop for Font {
@@ -163,6 +165,9 @@ struct State {
     sampler: Sampler,
     snapshot: Snapshot,
     view: View,
+    tab: Tab,
+    acrylic: bool,
+    surface: Option<Surface>,
     theme: Theme,
     frame: Option<(i32, i32, GlassFrame)>,
     fonts: Fonts,
@@ -186,7 +191,7 @@ struct State {
 }
 impl State {
     fn new() -> Self {
-        Self { sampler: Sampler::default(), snapshot: Snapshot::default(), view: View::default(),
+        Self { sampler: Sampler::default(), snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,acrylic:false,surface:None,
             theme: Theme::new(ThemeMode::Dark, Quality::Balanced, Motion::Reduced), frame: None,
             fonts: Fonts::new(), timer_running: false, eco: false, width: 900, height: 640,
             error: None, pending_surrogate: None, wheel_remainder: 0,
@@ -194,8 +199,28 @@ impl State {
             resizing: false, maximized: false, pressed: None, action_status: None, confirming: false,
             measurement: None, benchmark_report: None, benchmark_note: None }
     }
-    fn visible(&self) -> usize { ((self.height - FOOTER - ROWS_Y).max(0) / ROW_HEIGHT) as usize }
+    fn table_y(&self)->i32 {if self.tab==Tab::Details {80} else {214}}
+    fn header_y(&self)->i32 {self.table_y()+44}
+    fn rows_y(&self)->i32 {self.header_y()+30}
+    fn visible(&self) -> usize { ((self.height - FOOTER - self.rows_y()).max(0) / ROW_HEIGHT) as usize }
+    fn configure_glass(&mut self,hwnd:Handle) {
+        self.acrylic=glass_host::configure(hwnd,self.theme.mode,self.theme.quality!=Quality::Solid);
+        self.frame=None;
+        if !self.acrylic {self.surface=None;}
+    }
+    fn choose_tab(&mut self,tab:Tab) {
+        if self.tab==tab{return;}
+        self.cancel_benchmark("изменён раздел");
+        self.tab=tab;
+        self.frame=None;
+        self.view.offset=0;
+        self.view.selected=None;
+        self.action_status=None;
+        if tab.is_list() && !tab.accepts_sort(self.view.sort) {self.view.sort=Sort::Memory;self.view.descending=true;}
+        self.refresh_view();
+    }
     fn refresh_view(&mut self) {
+        if !self.tab.is_list(){return;}
         let visible = self.visible();
         self.view.rebuild(&self.snapshot.processes, visible);
     }
@@ -265,9 +290,10 @@ impl State {
         let elapsed = test.started.elapsed();
         match self_counters().ok().and_then(|sample| test.counters.observe(elapsed, sample)) {
             Some(report) if elapsed >= test.duration => {
-                self.benchmark_note = Some(format!("Тест {:.1} с · {} замеров · {} · {}",
+                self.benchmark_note = Some(format!("Тест {:.1} с · {} · {} · {}/{} · {}",
                     report.elapsed.as_secs_f64(), report.samples,
-                    if self.eco {"Эко"} else {"1 с"}, self.material_name()));
+                    if self.eco {"Эко"} else {"1 с"}, self.material_name(),
+                    if self.acrylic {"DWM"} else {"Solid"},self.tab.label()));
                 self.benchmark_report = Some(report);
                 self.measurement = None;
             }
@@ -287,38 +313,60 @@ impl State {
         self.memory_history.clear();
         if was_running { self.start_timer(hwnd); }
     }
-    fn toggle_theme(&mut self) {
+    fn toggle_theme(&mut self,hwnd:Handle) {
         self.cancel_benchmark("изменена тема");
         let mode = if self.theme.mode == ThemeMode::Dark { ThemeMode::Light } else { ThemeMode::Dark };
         self.theme = Theme::new(mode, self.theme.quality, Motion::Reduced);
-        self.frame = None;
+        self.configure_glass(hwnd);
     }
-    fn toggle_material(&mut self) {
+    fn toggle_material(&mut self,hwnd:Handle) {
         self.cancel_benchmark("изменён материал");
         let quality = match self.theme.quality {
             Quality::Balanced => Quality::High, Quality::High => Quality::Solid, Quality::Solid => Quality::Balanced
         };
         self.theme = Theme::new(self.theme.mode, quality, Motion::Reduced);
-        self.frame = None;
+        self.configure_glass(hwnd);
     }
     fn panels(&self) -> [Panel; 4] {
-        let card_w = (self.width - MARGIN * 4) / 3;
-        let card = |i| Panel { x: MARGIN + (card_w + MARGIN) * i, y: 78, width: card_w, height: 124, radius: 22 };
-        [card(0), card(1), card(2), Panel { x: MARGIN, y: TABLE_Y, width: self.width - MARGIN * 2,
-            height: (self.height - TABLE_Y - FOOTER).max(0), radius: 22 }]
+        let p=|x,y,width,height|Panel{x,y,width,height,radius:22};
+        let empty=p(0,0,0,0);
+        match self.tab {
+            Tab::Processes=>{
+                let card_w = (self.width - MARGIN * 4) / 3;
+                let card = |i| p(MARGIN+(card_w+MARGIN)*i,78,card_w,124);
+                [card(0),card(1),card(2),p(MARGIN,self.table_y(),self.width-MARGIN*2,(self.height-self.table_y()-FOOTER).max(0))]
+            }
+            Tab::Details=>[p(MARGIN,self.table_y(),self.width-MARGIN*2,(self.height-self.table_y()-FOOTER).max(0)),empty,empty,empty],
+            Tab::Performance=>{
+                let half=(self.width-3*MARGIN)/2;
+                let bottom=self.height-FOOTER-84;
+                [p(MARGIN,78,half,(bottom-78-MARGIN).max(0)),
+                    p(MARGIN*2+half,78,self.width-MARGIN*3-half,(bottom-78-MARGIN).max(0)),
+                    p(MARGIN,bottom,self.width-MARGIN*2,84),empty]
+            }
+        }
     }
-    fn columns(&self) -> [i32; 6] {
-        let left = MARGIN + 12;
-        let right = self.width - MARGIN - 18;
-        let avail = (right - left).max(10);
-        [left, left + avail * 43 / 100, left + avail * 55 / 100,
-            left + avail * 69 / 100, left + avail * 87 / 100, right]
+    fn column_specs(&self)->&'static [(&'static str,Sort)] {
+        if self.tab==Tab::Details {
+            &[("Имя",Sort::Name),("PID",Sort::Pid),("PPID",Sort::Parent),("ЦП, %",Sort::Cpu),
+                ("ЦП, с",Sort::CpuTime),("RAM, МиБ",Sort::Memory),("Private, МиБ",Sort::Private),("Потоки",Sort::Threads)]
+        } else {
+            &[("Имя процесса",Sort::Name),("PID",Sort::Pid),("ЦП, %",Sort::Cpu),("Память, МиБ",Sort::Memory),("Потоки",Sort::Threads)]
+        }
+    }
+    fn columns(&self) -> [i32; 9] {
+        let left=MARGIN+12;let avail=(self.width-MARGIN-18-left).max(10);
+        let perc:&[i32]=if self.tab==Tab::Details {&[0,25,32,39,48,60,74,90,100]} else {&[0,43,55,69,87,100]};
+        let mut edges=[left;9];
+        for (i,p) in perc.iter().enumerate(){edges[i]=left+avail*p/100;}
+        edges
     }
     fn scroll(&mut self, delta: isize) {
-        let visible = self.visible();
-        self.view.scroll(delta, visible);
+        if self.tab.is_list() {let visible = self.visible();
+        self.view.scroll(delta, visible);}
     }
     fn stream_char(&mut self, code: u16) {
+        if !self.tab.is_list(){return;}
         if code == 8 {
             self.pending_surrogate = None;
             self.view.query.pop();
@@ -338,7 +386,7 @@ impl State {
         self.refresh_view();
     }
     fn can_terminate(&self) -> bool {
-        self.error.is_none() && !self.confirming && self.view.selected_row(&self.snapshot.processes)
+        self.tab.is_list() && self.error.is_none() && !self.confirming && self.view.selected_row(&self.snapshot.processes)
             .and_then(|row| row.key.map(|key| process_action_allowed(key, &row.name, std::process::id())))
             .unwrap_or(false)
     }
@@ -348,41 +396,59 @@ impl State {
         if self.timer_running && (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y) {
             return Some(Action::Benchmark);
         }
-        if (self.width-168..self.width-28).contains(&x) && (TABLE_Y+7..HEADER_Y-4).contains(&y)
+        if (self.width-168..self.width-28).contains(&x) && (self.table_y()+7..self.header_y()-4).contains(&y)
             && self.can_terminate() { return Some(Action::Terminate); }
         None
     }
     fn click(&mut self, hwnd: Handle, x: i32, y: i32) {
+        if let Some(tab)=Tab::hit(x,y){self.choose_tab(tab);return;}
         if (CAPTION_HEIGHT..74).contains(&y) {
             let right = self.width - MARGIN;
             if x >= right - 90 { self.toggle_eco(hwnd); }
-            else if x >= right - 184 { self.toggle_material(); }
-            else if x >= right - 270 { self.toggle_theme(); }
-        } else if (HEADER_Y..ROWS_Y).contains(&y) {
+            else if x >= right - 184 { self.toggle_material(hwnd); }
+            else if x >= right - 270 { self.toggle_theme(hwnd); }
+        } else if self.tab.is_list() && (self.header_y()..self.rows_y()).contains(&y) {
             let columns = self.columns();
-            for (i, sort) in [Sort::Name, Sort::Pid, Sort::Cpu, Sort::Memory, Sort::Threads].into_iter().enumerate() {
+            for (i,&(_,sort)) in self.column_specs().iter().enumerate() {
                 if (columns[i]..columns[i+1]).contains(&x) { self.view.choose_sort(sort); self.refresh_view(); break; }
             }
-        } else if (ROWS_Y..self.height-FOOTER).contains(&y) && (MARGIN..self.width-MARGIN).contains(&x) {
-            self.view.select_line(((y-ROWS_Y)/ROW_HEIGHT) as usize,&self.snapshot.processes);
+        } else if self.tab.is_list() && (self.rows_y()..self.height-FOOTER).contains(&y) && (MARGIN..self.width-MARGIN).contains(&x) {
+            self.view.select_line(((y-self.rows_y())/ROW_HEIGHT) as usize,&self.snapshot.processes);
             self.action_status = None;
         }
     }
-    fn paint(&mut self, dc: Handle, w: i32, h: i32) {
+    fn paint(&mut self, hwnd:Handle, dc: Handle, w: i32, h: i32) {
         if w <= 0 || h <= 0 { return; }
         if self.width != w || self.height != h { self.cancel_benchmark("изменён размер окна"); self.width = w; self.height = h; self.refresh_view(); }
         let panels = self.panels();
         if self.frame.is_none() || (!self.resizing && self.frame.as_ref().is_some_and(|(a,b,_)| *a != w || *b != h)) {
-            self.frame = Some((w,h,GlassFrame::render(w as u32,h as u32,&panels,self.theme)));
+            let frame=if self.acrylic {GlassFrame::render_overlay(w as u32,h as u32,&panels,self.theme)}
+                else {GlassFrame::render(w as u32,h as u32,&panels,self.theme)};
+            self.frame=Some((w,h,frame));
         }
-        let palette = self.theme.palette;
+        if self.acrylic {
+            let mut surface=self.surface.take().filter(|s|s.width()==w).or_else(||Surface::new(w));
+            if let (Some(s),Some((_,_,frame)))=(&mut surface,&self.frame) {
+                let mut ok=true;
+                for y in (0..h).step_by(Surface::step() as usize) {
+                    s.prepare(frame,y,h);
+                    self.draw_content(&mut Canvas::Acrylic(s),w,h,panels);
+                    if !s.present(dc) {ok=false;break;}
+                }
+                if ok {self.surface=surface;return;}
+            }
+            // No alpha surface or presentation error: reset the full-client
+            // extension before painting the existing opaque material.
+            self.cancel_benchmark("графический режим изменён");
+            self.acrylic=false;
+            glass_host::configure(hwnd,self.theme.mode,false);
+            self.frame=Some((w,h,GlassFrame::render(w as u32,h as u32,&panels,self.theme)));
+        }
         if let Some((_,_,frame)) = &self.frame {
             let info = BitmapInfo { header: BitmapHeader { size: size_of::<BitmapHeader>() as u32,
                 width: frame.width as i32, height: -(frame.height as i32), planes: 1, bit_count: 32, compression: 0,
                 size_image: 0, xppm: 0, yppm: 0, colors_used: 0, colors_important: 0 }, colors: [0] };
             // SAFETY: DC is valid inside BeginPaint; top-down 32-bit DIB has exactly width*height pixels.
-            // HALFTONE smooths edges without allocating a permanent full-size image.
-            // Solid and an active resize use the cheaper stretch mode.
             unsafe {
                 let smooth = !self.resizing && self.theme.quality != Quality::Solid;
                 SetStretchBltMode(dc, if smooth {4} else {3});
@@ -390,6 +456,14 @@ impl State {
                 StretchDIBits(dc, 0, 0, w, h, 0, 0, frame.width as i32, frame.height as i32,
                     frame.pixels.as_ptr().cast(), &info, 0, 0x00cc0020);
             }
+        }
+        self.draw_content(&mut Canvas::Opaque(dc),w,h,panels);
+    }
+    fn draw_content(&self, dc:&mut Canvas<'_>, w:i32,h:i32,panels:[Panel;4]) {
+        let mut palette = self.theme.palette;
+        if self.acrylic && self.theme.mode==ThemeMode::Dark {
+            palette.secondary_text=Color(211,224,237);
+            palette.accent=Color(172,228,243);
         }
         let large = &self.fonts.large;
         let normal = &self.fonts.normal;
@@ -403,11 +477,17 @@ impl State {
             text_center(dc,Rect::new(x,3,x+CAPTION_BUTTON_WIDTH,CAPTION_HEIGHT),glyph,large,palette.text);
         }
         let right = w-MARGIN;
-        text(dc, Rect::new(22,CAPTION_HEIGHT,w-290,74), "Процессы", large, palette.text, false);
+        for tab in Tab::ALL {
+            let (left,right)=tab.bounds();
+            text_center(dc,Rect::new(left,CAPTION_HEIGHT,right,72),tab.label(),
+                if self.tab==tab {bold} else {normal},if self.tab==tab {palette.accent} else {palette.secondary_text});
+            if self.tab==tab {fill(dc,Rect::new(left+9,70,right-9,72),palette.accent);}
+        }
         text(dc,Rect::new(right-270,CAPTION_HEIGHT,right-184,74),"Тема F2",normal,palette.secondary_text,true);
         let material = format!("{} F3", self.material_name());
         text(dc,Rect::new(right-184,CAPTION_HEIGHT,right-90,74),&material,normal,palette.secondary_text,true);
         text(dc,Rect::new(right-90,CAPTION_HEIGHT,right,74),if self.eco {"Эко 3с F4"} else {"1с F4"},normal,palette.accent,true);
+        if self.tab==Tab::Processes {
         let cpu = self.snapshot.cpu.map_or("—".into(), |v| format!("{v:.1}%"));
         let mem = self.snapshot.memory.map_or("—".into(), |m| format!("{:.1} / {:.1} ГиБ", m.used() as f64/1073741824.0, m.total as f64/1073741824.0));
         let count = self.snapshot.processes.len().to_string();
@@ -423,52 +503,69 @@ impl State {
                 text(dc,graph_rect,&format!("{threads} потоков"),normal,palette.secondary_text,false);
             }
         }
+        }
+        if self.tab==Tab::Performance {
+            self.draw_performance(dc,panels,palette);
+        } else {
+            let (table_y,header_y,rows_y)=(self.table_y(),self.header_y(),self.rows_y());
         let filter = if self.view.query.is_empty() { "Фильтр: начните печатать имя или PID".into() }
             else { format!("Фильтр: {}   (Esc — очистить)", self.view.query) };
-        text(dc, Rect::new(28,TABLE_Y+5,w-260,HEADER_Y),&filter,normal,palette.text,false);
-        text(dc, Rect::new(w-255,TABLE_Y+5,w-182,HEADER_Y),&format!("{} / {}",self.view.indices.len(),self.snapshot.processes.len()),normal,palette.secondary_text,true);
-        let action_rect=Rect::new(w-168,TABLE_Y+7,w-28,HEADER_Y-4);
+        text(dc, Rect::new(28,table_y+5,w-260,header_y),&filter,normal,palette.text,false);
+        text(dc, Rect::new(w-255,table_y+5,w-182,header_y),&format!("{} / {}",self.view.indices.len(),self.snapshot.processes.len()),normal,palette.secondary_text,true);
+        let action_rect=Rect::new(w-168,table_y+7,w-28,header_y-4);
         let eligible=self.can_terminate();
         if eligible { fill(dc,action_rect,if self.pressed==Some(Action::Terminate) {palette.border} else {palette.accent}); }
         text_center(dc,action_rect,"Завершить",bold,if eligible {palette.on_accent} else {palette.secondary_text});
         let columns = self.columns();
-        for (i,(label,sort)) in [("Имя процесса",Sort::Name),("PID",Sort::Pid),("ЦП, %",Sort::Cpu),("Память, МиБ",Sort::Memory),("Потоки",Sort::Threads)].into_iter().enumerate() {
+        for (i,&(label,sort)) in self.column_specs().iter().enumerate() {
             let title = if self.view.sort == sort { format!("{label} {}",if self.view.descending {"↓"} else {"↑"}) } else { label.into() };
-            text(dc, Rect::new(columns[i]+3,HEADER_Y,columns[i+1]-5,ROWS_Y),&title,bold,palette.accent,i!=0);
+            text(dc, Rect::new(columns[i]+3,header_y,columns[i+1]-5,rows_y),&title,bold,palette.accent,i!=0);
         }
-        fill(dc,Rect::new(MARGIN+12,ROWS_Y-1,w-MARGIN-12,ROWS_Y),palette.border);
+        fill(dc,Rect::new(MARGIN+12,rows_y-1,w-MARGIN-12,rows_y),palette.border);
         for (line,&index) in self.view.indices.iter().skip(self.view.offset).take(self.visible()).enumerate() {
             let row = &self.snapshot.processes[index];
-            let y = ROWS_Y + line as i32 * ROW_HEIGHT;
+            let y = rows_y + line as i32 * ROW_HEIGHT;
             if y+ROW_HEIGHT > h-FOOTER { break; }
+            if !dc.intersects(Rect::new(0,y,w,y+ROW_HEIGHT)){continue;}
             let selected=row.key.is_some() && self.view.selected==row.key;
             if selected {
                 fill(dc,Rect::new(MARGIN+8,y,w-MARGIN-10,y+ROW_HEIGHT),palette.border);
                 fill(dc,Rect::new(MARGIN+8,y,MARGIN+11,y+ROW_HEIGHT),palette.accent);
             }
-            let values = [&row.name, &row.pid.to_string(),
-                &row.cpu.map_or("—".into(),|v|format!("{v:.1}")),
-                &row.working_set.map_or("—".into(),|v|format!("{:.1}",v as f64/1048576.0)),
-                &row.threads.to_string()];
-            for (i,value) in values.into_iter().enumerate() {
-                text(dc,Rect::new(columns[i]+3,y,columns[i+1]-5,y+ROW_HEIGHT),value,normal,
-                    if selected || i==0 {palette.text} else {palette.secondary_text},i!=0);
-            }
+            let cpu=row.cpu.map_or("—".into(),|v|format!("{v:.1}"));
+            let ram=row.working_set.map_or("—".into(),|v|format!("{:.1}",v as f64/1048576.0));
+            let pid=row.pid.to_string();
+            let threads=row.threads.to_string();
+            let mut draw=|values:&[&str]|{
+                for (i,value) in values.iter().enumerate() {
+                    text(dc,Rect::new(columns[i]+3,y,columns[i+1]-5,y+ROW_HEIGHT),value,normal,
+                        if selected || i==0 {palette.text} else {palette.secondary_text},i!=0);
+                }
+            };
+            if self.tab==Tab::Details {
+                let parent=row.parent_pid.to_string();
+                let cpu_time=row.cpu_ticks.map_or("—".into(),|v|format!("{:.1}",v as f64/10_000_000.0));
+                let private=row.private_bytes.map_or("—".into(),|v|format!("{:.1}",v as f64/1048576.0));
+                draw(&[&row.name,&pid,&parent,&cpu,&cpu_time,&ram,&private,&threads]);
+            } else {draw(&[&row.name,&pid,&cpu,&ram,&threads]);}
         }
         let total=self.view.indices.len();
         let visible=self.visible().max(1);
         if total>visible {
-            let y0=ROWS_Y;
+            let y0=rows_y;
             let track=(h-FOOTER-y0-4).max(1);
             let thumb=((track as usize*visible/total) as i32).max(12).min(track);
             let y=y0+((track-thumb) as usize*self.view.offset/(total-visible)) as i32;
             fill(dc,Rect::new(w-MARGIN-7,y,w-MARGIN-3,y+thumb),palette.accent);
         }
+        }
         let footer = if self.error.is_some() {"Ошибка опроса · данные могут устареть"}
             else if !self.timer_running {"Опрос приостановлен"}
             else if let Some(status)=&self.action_status {status}
             else if let Some(note)=&self.benchmark_note {note}
-            else {"Delete — завершение с подтверждением"};
+            else if self.theme.quality==Quality::Solid {"Solid · непрозрачный режим"}
+            else if self.acrylic {"Acrylic · запрос DWM"}
+            else {"Стекло · непрозрачный резервный режим"};
         let own = self.snapshot.processes.iter().find(|r| r.pid == std::process::id());
         let own_mem = own.and_then(|r| r.working_set).map_or("—".into(),|v|format!("{:.1} МиБ",v as f64/1048576.0));
         let own_cpu = own.and_then(|r| r.cpu).map_or("—".into(),|v|format!("{v:.1}%"));
@@ -489,14 +586,49 @@ impl State {
         fill(dc,button,if self.pressed==Some(Action::Benchmark) {palette.border} else {palette.solid_surface});
         text_center(dc,button,if self.measurement.is_some() {"Стоп F5"} else {"Тест F5"},bold,palette.accent);
     }
+    fn draw_performance(&self,dc:&mut Canvas<'_>,panels:[Panel;4],palette:rwin_ui::Palette) {
+        let normal=&self.fonts.normal;let bold=&self.fonts.bold;let large=&self.fonts.large;
+        let cpu=self.snapshot.cpu.map_or("—".into(),|v|format!("{v:.1}%"));
+        let mem=self.snapshot.memory.map_or("—".into(),|m|format!("{:.2} / {:.2} ГиБ",m.used() as f64/1073741824.0,m.total as f64/1073741824.0));
+        for (i,(label,value,history)) in [("Центральный процессор",cpu,&self.cpu_history),("Оперативная память",mem,&self.memory_history)].into_iter().enumerate() {
+            let p=panels[i];
+            text(dc,Rect::new(p.x+14,p.y+9,p.x+p.width-14,p.y+35),label,bold,palette.text,false);
+            text(dc,Rect::new(p.x+14,p.y+36,p.x+p.width-14,p.y+79),&value,large,palette.text,false);
+            let area=Rect::new(p.x+15,p.y+102,p.x+p.width-15,p.y+p.height-45);
+            if area.bottom>area.top {
+                text(dc,Rect::new(area.left,area.top-19,area.right,area.top),"100%",normal,palette.secondary_text,true);
+                for step in 1..4 {
+                    let y=area.top+(area.bottom-area.top)*step/4;
+                    fill(dc,Rect::new(area.left,y,area.right,y+1),palette.border);
+                }
+                graph(dc,area,history,palette.accent,palette.border);
+                text(dc,Rect::new(area.left,area.bottom+5,area.right,area.bottom+28),
+                    if self.eco {"До 180 с · 3 с/отсчёт"} else {"До 60 с · 1 с/отсчёт"},normal,palette.secondary_text,false);
+            }
+        }
+        let p=panels[2];
+        let threads:u64=self.snapshot.processes.iter().map(|r|u64::from(r.threads)).sum();
+        let cores=self.snapshot.system.map_or("—".into(),|v|v.logical_processors.to_string());
+        let uptime=self.snapshot.system.map_or("—".into(),|v|{
+            let mins=v.uptime_ms/60000;format!("{} д {:02}:{:02}",mins/1440,(mins/60)%24,mins%60)
+        });
+        let available=self.snapshot.memory.map_or("—".into(),|v|format!("{:.2} ГиБ",v.available as f64/1073741824.0));
+        let values=[("Лог. процессоры",cores),("Процессы / потоки",format!("{} / {}",self.snapshot.processes.len(),threads)),("Доступно RAM",available),("Время работы",uptime)];
+        let cell=p.width/4;
+        for (i,(label,value)) in values.into_iter().enumerate() {
+            let x=p.x+cell*i as i32;
+            text(dc,Rect::new(x+12,p.y+8,x+cell-7,p.y+35),label,normal,palette.secondary_text,false);
+            text(dc,Rect::new(x+12,p.y+37,x+cell-7,p.y+69),&value,bold,palette.text,false);
+        }
+    }
 }
-fn text(dc: Handle, bounds: Rect, value: &str, font: &Font, color: Color, right: bool) {
-    draw_text(dc,bounds,value,font,color,if right {2} else {0});
+fn text(dc: &mut Canvas<'_>, bounds: Rect, value: &str, font: &Font, color: Color, right: bool) {
+    dc.text(bounds,value,font,color,if right {2} else {0});
 }
-fn text_center(dc: Handle,bounds: Rect,value:&str,font:&Font,color:Color) {
-    draw_text(dc,bounds,value,font,color,1);
+fn text_center(dc: &mut Canvas<'_>,bounds: Rect,value:&str,font:&Font,color:Color) {
+    dc.text(bounds,value,font,color,1);
 }
-fn draw_text(dc: Handle, mut bounds: Rect, value: &str, font: &Font, color: Color, align: u32) {
+fn draw_text_raw(dc: Handle, mut bounds: Rect, value: &str, font: &Font, color: Color, align: u32) {
     if bounds.right<=bounds.left || bounds.bottom<=bounds.top { return; }
     let text = wide(value);
     // SAFETY: live DC and font; UTF-16 buffer and RECT remain valid for synchronous calls.
@@ -510,36 +642,38 @@ fn draw_text(dc: Handle, mut bounds: Rect, value: &str, font: &Font, color: Colo
         if !old.is_null() { SelectObject(dc,old); }
     }
 }
-fn fill(dc: Handle, bounds: Rect, color: Color) {
+fn fill(dc:&mut Canvas<'_>,bounds:Rect,color:Color){dc.fill(bounds,color);}
+fn fill_raw(dc: Handle, bounds: Rect, color: Color) {
     // SAFETY: DC and RECT valid; DC_BRUSH is a shared stock object, not owned.
     unsafe { SetDCBrushColor(dc,rgb(color)); FillRect(dc,&bounds,GetStockObject(18)); }
 }
 
-fn graph(dc:Handle,bounds:Rect,history:&History,color:Color,grid:Color) {
-    if bounds.right<=bounds.left || bounds.bottom<=bounds.top {return;}
+fn polyline_raw(dc:Handle,points:&[Point],color:Color) {
+    if points.len()<2 {return;}
+    // SAFETY: shared stock pen is not owned; slice remains live during Polyline.
+    unsafe {let previous=SelectObject(dc,GetStockObject(19));SetDCPenColor(dc,rgb(color));
+        Polyline(dc,points.as_ptr(),points.len() as i32);
+        if !previous.is_null(){SelectObject(dc,previous);}
+    }
+}
+fn graph(dc:&mut Canvas<'_>,bounds:Rect,history:&History,color:Color,grid:Color) {
+    if bounds.right<=bounds.left || bounds.bottom<=bounds.top || !dc.intersects(bounds) {return;}
     let mut points=[Point::default();HISTORY_LEN];
     let mut used=0;
     let width=bounds.right-bounds.left-1;
     let height=bounds.bottom-bounds.top-1;
     fill(dc,Rect::new(bounds.left,bounds.bottom-1,bounds.right,bounds.bottom),grid);
-    // SAFETY: shared stock pen is not owned; all point slices are bounded and
-    // valid for synchronous Polyline, and the previous pen is restored.
-    unsafe {
-        let previous=SelectObject(dc,GetStockObject(19));
-        SetDCPenColor(dc,rgb(color));
-        for (slot,value) in history.iter() {
-            if let Some(v)=value {
-                points[used]=Point{x:bounds.left+width*slot as i32/(HISTORY_LEN as i32-1),
-                    y:bounds.bottom-1-(height as f32*v/100.0).round() as i32};
-                used+=1;
-            } else {
-                if used>1 {Polyline(dc,points.as_ptr(),used as i32);}
-                used=0;
-            }
+    for (slot,value) in history.iter() {
+        if let Some(v)=value {
+            points[used]=Point{x:bounds.left+width*slot as i32/(HISTORY_LEN as i32-1),
+                y:bounds.bottom-1-(height as f32*v/100.0).round() as i32};
+            used+=1;
+        } else {
+            if used>1 {dc.polyline(&points[..used],color);}
+            used=0;
         }
-        if used>1 {Polyline(dc,points.as_ptr(),used as i32);}
-        if !previous.is_null(){SelectObject(dc,previous);}
     }
+    if used>1 {dc.polyline(&points[..used],color);}
 }
 
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
@@ -645,11 +779,13 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
             }
         }
         WM_ERASEBKGND => 1,
+        WM_DWMCOMPOSITIONCHANGED|WM_SETTINGCHANGE|WM_THEMECHANGED=>{with_state(|s|{s.cancel_benchmark("изменены настройки Windows");s.configure_glass(hwnd);s.invalidate(hwnd);});0}
         WM_SIZE => {
             with_state(|s| {
                 if wp==1 {
                     s.cancel_benchmark("окно свёрнуто");
                     s.stop_timer(hwnd);
+                    s.surface=None;
                     s.sampler.reset();
                     s.cpu_history.clear();
                     s.memory_history.clear();
@@ -680,7 +816,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
             let mut rect=Rect::default();
             // SAFETY: valid writable RECT and current window.
             unsafe { GetClientRect(hwnd,&mut rect); }
-            if !dc.is_null() { with_state(|s| s.paint(dc,rect.right,rect.bottom)); }
+            if !dc.is_null() { with_state(|s| s.paint(hwnd,dc,rect.right,rect.bottom)); }
             // SAFETY: matching BeginPaint and initialized PAINTSTRUCT.
             unsafe { EndPaint(hwnd,&paint); }
             0
@@ -704,7 +840,8 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
             let handled=with_state(|s| {
                 let page=s.visible().max(1) as isize;
                 match wp {
-                    0x71=>s.toggle_theme(), 0x72=>s.toggle_material(), 0x73=>s.toggle_eco(hwnd),
+                    0x71=>s.toggle_theme(hwnd), 0x72=>s.toggle_material(hwnd), 0x73=>s.toggle_eco(hwnd),
+                    0x75=>{if lp&(1<<30)==0{s.choose_tab(s.tab.next());}},
                     0x74=>{if lp&(1<<30)==0 {s.toggle_benchmark();}},
                     0x26=>s.scroll(-1),0x28=>s.scroll(1),0x21=>s.scroll(-page),0x22=>s.scroll(page),
                     0x24=>s.view.offset=0,0x23=>s.scroll(isize::MAX),
@@ -780,6 +917,7 @@ pub fn run(smoke: bool, benchmark_smoke: bool)->Result<(),()> {
     let hwnd=unsafe {CreateWindowExW(0,class.as_ptr(),title.as_ptr(),0x00cf0000,
         i32::MIN,i32::MIN,980,720,null_mut(),null_mut(),instance,null_mut())};
     if hwnd.is_null(){drop(STATE.with(|s|s.borrow_mut().take()));return Err(());}
+    with_state(|s|s.configure_glass(hwnd));
     // SAFETY: valid HWND on owning thread.
     unsafe {
         // Recalculate the non-client area without moving or resizing the window.
@@ -788,7 +926,19 @@ pub fn run(smoke: bool, benchmark_smoke: bool)->Result<(),()> {
         UpdateWindow(hwnd);
     }
     if smoke {
-        let painted = with_state(|s| s.frame.is_some() && s.timer_running && !s.snapshot.processes.is_empty()).unwrap_or(false);
+        let mut painted = with_state(|s| s.frame.is_some() && s.timer_running && !s.snapshot.processes.is_empty()).unwrap_or(false);
+        for tab in [Tab::Performance,Tab::Details,Tab::Processes] {
+            with_state(|s|{s.choose_tab(tab);s.invalidate(hwnd);});
+            // SAFETY: forces any invalidated test window region to paint synchronously.
+            unsafe {UpdateWindow(hwnd);}
+            painted &= with_state(|s|s.tab==tab && s.frame.is_some()).unwrap_or(false);
+        }
+        for _ in 0..3 {
+            with_state(|s|{s.toggle_material(hwnd);s.invalidate(hwnd);});
+            // SAFETY: live test window, synchronous paint.
+            unsafe {UpdateWindow(hwnd);}
+            painted &= with_state(|s|s.frame.is_some()).unwrap_or(false);
+        }
         // SAFETY: live test window, no active state borrow.
         unsafe { DestroyWindow(hwnd); }
         drop(STATE.with(|s|s.borrow_mut().take()));

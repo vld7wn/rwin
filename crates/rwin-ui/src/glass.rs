@@ -1,5 +1,5 @@
-//! Cached scene-local optical glass. The only source image is RWin's own
-//! procedural background; no desktop readback, GPU dependency or render loop.
+//! Bounded optical glass: opaque scene fallback and premultiplied overlay
+//! for the native desktop compositor. No desktop readback or render loop.
 use crate::{Color, Quality, Theme, ThemeMode};
 
 pub const MAX_WIDTH: u32 = 640;
@@ -18,13 +18,27 @@ pub struct Panel {
 pub struct GlassFrame {
     pub width: u32,
     pub height: u32,
-    /// Top-down Windows DIB-compatible 0x00RRGGBB pixels.
+    /// Top-down DIB pixels: 0x00RRGGBB in fallback, 0xAARRGGBB premultiplied in overlay.
     pub pixels: Vec<u32>,
 }
 
 fn pack(Color(r, g, b): Color) -> u32 {
     (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
 }
+/// Premultiplied, little-endian BGRA pixel used by the compositor.
+pub fn premultiplied(Color(r,g,b): Color, a: u8) -> u32 {
+    let a = u32::from(a);
+    let mul = |v: u8| (u32::from(v)*a+127)/255;
+    (a<<24)|(mul(r)<<16)|(mul(g)<<8)|mul(b)
+}
+
+/// Porter-Duff source-over for two premultiplied pixels.
+pub fn over(dst: u32, src: u32) -> u32 {
+    let inv = 255-(src>>24);
+    let channel = |shift: u32| ((src>>shift)&255)+(((dst>>shift)&255)*inv+127)/255;
+    (channel(24)<<24)|(channel(16)<<16)|(channel(8)<<8)|channel(0)
+}
+
 fn unpack(p: u32) -> Color {
     Color((p >> 16) as u8, (p >> 8) as u8, p as u8)
 }
@@ -111,6 +125,77 @@ fn backdrop(theme: Theme, x: f32, y: f32) -> Color {
 }
 
 impl GlassFrame {
+    /// Own tint, rims and highlights over the *real* system acrylic.
+    /// The DWM supplies the blurred desktop; no screen pixels are read.
+    pub fn render_overlay(client_width:u32,client_height:u32,panels:&[Panel],theme:Theme)->Self {
+        let (cw,ch)=(client_width.max(1),client_height.max(1));
+        let scale=1.5_f32.max(cw as f32/MAX_WIDTH as f32).max(ch as f32/MAX_HEIGHT as f32);
+        let width=((cw as f32/scale).ceil() as u32).clamp(1,MAX_WIDTH);
+        let height=((ch as f32/scale).ceil() as u32).clamp(1,MAX_HEIGHT);
+        let (w,h)=(width as usize,height as usize);
+        let (sx,sy)=(cw as f32/w as f32,ch as f32/h as f32);
+        let aa=sx.max(sy);
+        let high=theme.quality==Quality::High;
+        let dark=theme.mode==ThemeMode::Dark;
+        let tint=theme.palette.background;
+        let reflection=if dark {Color(210,240,255)} else {Color(255,255,255)};
+        let shade=if dark {Color(2,7,18)} else {Color(87,105,126)};
+        let (base_alpha,panel_alpha):(u8,u8) = match theme.quality {
+            Quality::High => (22,48),
+            Quality::Balanced => (44,76),
+            Quality::Solid => (255,255),
+        };
+        let mut pixels=vec![premultiplied(tint,base_alpha);w*h];
+        // Nonuniform edge highlight for the outer window, without painting
+        // an opaque full-surface background over the system material.
+        let strength=if high {0.72} else {0.50};
+        for y in 0..h {
+            for x in 0..w {
+                let (cx,cy)=((x as f32+0.5)*sx,(y as f32+0.5)*sy);
+                let d=cx.min(cw as f32-cx).min(cy.min(ch as f32-cy));
+                let rim=(1.0-d/(aa*1.6)).clamp(0.0,1.0);
+                if rim>0.0 {
+                    let ix=y*w+x;
+                    let light=if cx<aa*2.0 || cy<aa*2.0 {reflection} else {shade};
+                    pixels[ix]=over(pixels[ix],premultiplied(light,(rim*strength*180.0) as u8));
+                }
+            }
+        }
+        for &p in panels {
+            if p.width<=0 || p.height<=0 {continue;}
+            let pad=8.0+aa;
+            let x0=(((p.x as f32-pad)/sx).floor() as usize).min(w);
+            let x1=(((p.x as f32+p.width as f32+pad)/sx).ceil() as usize).min(w);
+            let y0=(((p.y as f32-pad)/sy).floor() as usize).min(h);
+            let y1=(((p.y as f32+p.height as f32+pad)/sy).ceil() as usize).min(h);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (cx,cy)=((x as f32+0.5)*sx,(y as f32+0.5)*sy);
+                    let (d,nx,ny)=lens_edge(p,cx,cy);
+                    let i=y*w+x;
+                    if d>0.0 && d<8.0 {
+                        let drop=1.0-d/8.0;
+                        pixels[i]=over(pixels[i],premultiplied(shade,(drop*drop*(12.0+22.0*ny.max(0.0))) as u8));
+                    }
+                    let coverage=(0.5-d/aa).clamp(0.0,1.0);
+                    if coverage==0.0 {continue;}
+                    let depth=(-d).max(0.0);
+                    let facing=(-nx*0.48-ny*0.88).clamp(-1.0,1.0);
+                    let outer=(1.0-depth/(aa*1.25).max(2.2)).max(0.0);
+                    let lip=(1.0-(depth-4.2).abs()/3.0).max(0.0);
+                    let top=(1.0-(cy-p.y as f32)/p.height as f32).clamp(0.0,1.0);
+                    let tint_alpha=(f32::from(panel_alpha)*coverage) as u8;
+                    let mut pixel=over(pixels[i],premultiplied(theme.palette.solid_surface,tint_alpha));
+                    let sheen=(top.powi(3)*0.065+outer*strength*(0.40+facing.max(0.0)*0.6)
+                        +lip*strength*(0.10+facing.max(0.0)*0.20))*coverage;
+                    pixel=over(pixel,premultiplied(reflection,(sheen.clamp(0.0,1.0)*255.0) as u8));
+                    pixels[i]=pixel;
+                }
+            }
+        }
+        Self{width,height,pixels}
+    }
+
     pub fn render(client_width: u32, client_height: u32, panels: &[Panel], theme: Theme) -> Self {
         let cw = client_width.max(1);
         let ch = client_height.max(1);
@@ -195,6 +280,33 @@ mod tests {
     use super::*;
     use crate::Motion;
     fn theme(q: Quality) -> Theme { Theme::new(ThemeMode::Dark,q,Motion::Reduced) }
+    #[test]
+    fn alpha_composition_preserves_transparency_and_opaque_foreground() {
+        let color=Color(240,120,60);
+        let translucent=premultiplied(color,128);
+        assert_eq!(translucent,0x80783c1e);
+        let bg=premultiplied(Color(10,20,30),64);
+        assert_eq!(over(bg,0),bg);
+        assert_eq!(over(bg,premultiplied(color,255)),0xfff0783c);
+        assert_eq!(over(0,translucent),translucent);
+    }
+    #[test]
+    fn real_overlay_is_bounded_and_never_opaque_in_glass_modes() {
+        let panels=[Panel{x:12,y:12,width:240,height:160,radius:20}];
+        for mode in [ThemeMode::Dark,ThemeMode::Light] {
+            for q in [Quality::Balanced,Quality::High] {
+                let f=GlassFrame::render_overlay(264,184,&panels,Theme::new(mode,q,Motion::Reduced));
+                assert!(f.pixels.iter().all(|p| {
+                    let a=p>>24;
+                    a>0 && a<255 && ((p>>16)&255)<=a && ((p>>8)&255)<=a && (p&255)<=a
+                }));
+                assert!(f.pixels[(f.height/2*f.width+f.width/2) as usize]>>24 < 120);
+                assert!(f.width<=MAX_WIDTH && f.height<=MAX_HEIGHT);
+            }
+        }
+        let large=GlassFrame::render_overlay(7680,4320,&[],theme(Quality::High));
+        assert!(large.pixels.len()<=MAX_WIDTH as usize*MAX_HEIGHT as usize);
+    }
     #[test]
     fn memory_is_bounded_even_for_large_windows() {
         let f = GlassFrame::render(7680,4320,&[],theme(Quality::Solid));

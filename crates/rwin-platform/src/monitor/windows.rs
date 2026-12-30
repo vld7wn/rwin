@@ -1,6 +1,6 @@
 //! Native documented Windows APIs. Polling is query-only; explicit termination
 //! has its own validated handle and never requests privilege elevation.
-use super::{Memory, ProcessKey, RawProcess, RawSample, SystemTicks, process_action_allowed};
+use super::{Memory, ProcessKey, RawProcess, RawSample, SystemInfo, SystemTicks, process_action_allowed};
 use std::ffi::c_void;
 use std::mem::size_of;
 
@@ -53,6 +53,7 @@ unsafe extern "system" {
     fn TerminateProcess(process: Handle, code: u32) -> i32;
     fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
     fn GetActiveProcessorCount(group: u16) -> u32;
+    fn GetTickCount64() -> u64;
     fn GetProcessTimes(process: Handle, creation: *mut FileTime, exit: *mut FileTime,
         kernel: *mut FileTime, user: *mut FileTime) -> i32;
     fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
@@ -93,10 +94,12 @@ fn memory() -> Option<Memory> {
     let ok = unsafe { GlobalMemoryStatusEx(&mut m) != 0 };
     ok.then_some(Memory { total: m.total_phys, available: m.avail_phys })
 }
-fn process_metrics(pid: u32) -> (Option<(u64, u64)>, Option<u64>) {
+#[derive(Default)]
+struct ProcessMetrics {identity_and_ticks:Option<(u64,u64)>,working_set:Option<u64>,private_bytes:Option<u64>}
+fn process_metrics(pid: u32) -> ProcessMetrics {
     // SAFETY: only query-limited access requested, no inheritance or write access.
     let Some(handle) = OwnedHandle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }) else {
-        return (None, None);
+        return ProcessMetrics::default();
     };
     let (mut creation, mut exit, mut kernel, mut user) =
         (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
@@ -106,8 +109,8 @@ fn process_metrics(pid: u32) -> (Option<(u64, u64)>, Option<u64>) {
         (GetProcessTimes(handle.0, &mut creation, &mut exit, &mut kernel, &mut user) != 0,
         K32GetProcessMemoryInfo(handle.0, &mut m, size_of::<ProcessMemoryEx>() as u32) != 0)
     };
-    (ok_time.then(|| (creation.ticks(), kernel.ticks().saturating_add(user.ticks()))),
-        ok_mem.then_some(m.working_set as u64))
+    ProcessMetrics {identity_and_ticks:ok_time.then(|| (creation.ticks(),kernel.ticks().saturating_add(user.ticks()))),
+        working_set:ok_mem.then_some(m.working_set as u64),private_bytes:ok_mem.then_some(m.private_usage as u64)}
 }
 /// PROCESS_MEMORY_COUNTERS_EX and process CPU ticks for the current process.
 pub(super) fn self_counters() -> Result<super::benchmark::Counters, String> {
@@ -134,6 +137,9 @@ pub(super) fn self_counters() -> Result<super::benchmark::Counters, String> {
 pub(super) fn collect() -> Result<RawSample, String> {
     let ticks = system_ticks();
     let memory = memory();
+    // SAFETY: value-only read-only system queries.
+    let (cores,uptime)=unsafe {(GetActiveProcessorCount(0xffff),GetTickCount64())};
+    let system=(cores>0).then_some(SystemInfo{logical_processors:cores,uptime_ms:uptime});
     // SAFETY: process-only Toolhelp snapshot, PID argument ignored for this flag.
     let snapshot = OwnedHandle::new(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) })
         .ok_or_else(|| format!("Process snapshot failed: {}", std::io::Error::last_os_error()))?;
@@ -146,9 +152,9 @@ pub(super) fn collect() -> Result<RawSample, String> {
     let mut ok = unsafe { Process32FirstW(snapshot.0, &mut entry) };
     while ok != 0 {
         let len = entry.name.iter().position(|&x| x == 0).unwrap_or(entry.name.len());
-        let (identity_and_ticks, working_set) = process_metrics(entry.pid);
-        processes.push(RawProcess { pid: entry.pid, name: String::from_utf16_lossy(&entry.name[..len]),
-            threads: entry.threads, identity_and_ticks, working_set });
+        let m=process_metrics(entry.pid);
+        processes.push(RawProcess { pid: entry.pid, parent_pid:entry.parent_pid, name: String::from_utf16_lossy(&entry.name[..len]),
+            threads: entry.threads, identity_and_ticks:m.identity_and_ticks, working_set:m.working_set,private_bytes:m.private_bytes });
         // SAFETY: same valid snapshot and reusable record.
         ok = unsafe { Process32NextW(snapshot.0, &mut entry) };
     }
@@ -156,7 +162,7 @@ pub(super) fn collect() -> Result<RawSample, String> {
     if unsafe { GetLastError() } != ERROR_NO_MORE_FILES {
         return Err("Process enumeration incomplete".into());
     }
-    Ok(RawSample { ticks, memory, processes })
+    Ok(RawSample { system,ticks, memory, processes })
 }
 
 // Assert the x64 ABI used by our supported client target.

@@ -2,7 +2,25 @@
 use rwin_platform::monitor::{ProcessKey, ProcessRow};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Sort { Name, Pid, Cpu, Memory, Threads }
+pub enum Sort { Name, Pid, Cpu, Memory, Threads, Parent, CpuTime, Private }
+
+#[derive(Clone,Copy,Debug,Eq,PartialEq,Default)]
+pub enum Tab { #[default] Processes, Performance, Details }
+impl Tab {
+    pub const ALL:[Self;3]=[Self::Processes,Self::Performance,Self::Details];
+    pub fn next(self)->Self {match self {Self::Processes=>Self::Performance,Self::Performance=>Self::Details,Self::Details=>Self::Processes}}
+    pub fn label(self)->&'static str {match self {Self::Processes=>"Процессы",Self::Performance=>"Производительность",Self::Details=>"Подробности"}}
+    pub fn bounds(self)->(i32,i32) {match self {Self::Processes=>(16,116),Self::Performance=>(116,280),Self::Details=>(280,407)}}
+    pub fn hit(x:i32,y:i32)->Option<Self> {
+        (CAPTION_HEIGHT..74).contains(&y).then(||Self::ALL.into_iter().find(|t|{let(l,r)=t.bounds();(l..r).contains(&x)})).flatten()
+    }
+    pub fn is_list(self)->bool {self!=Self::Performance}
+    pub fn accepts_sort(self,s:Sort)->bool {
+        match self {Self::Processes=>matches!(s,Sort::Name|Sort::Pid|Sort::Cpu|Sort::Memory|Sort::Threads),
+            Self::Details=>matches!(s,Sort::Name|Sort::Pid|Sort::Parent|Sort::Cpu|Sort::CpuTime|Sort::Memory|Sort::Private|Sort::Threads),
+            Self::Performance=>false}
+    }
+}
 
 pub struct View {
     pub sort: Sort,
@@ -21,7 +39,7 @@ impl View {
     pub fn choose_sort(&mut self, sort: Sort) {
         if self.sort == sort { self.descending = !self.descending; } else {
             self.sort = sort;
-            self.descending = matches!(sort, Sort::Cpu | Sort::Memory | Sort::Threads);
+            self.descending = matches!(sort, Sort::Cpu | Sort::Memory | Sort::Threads | Sort::Private | Sort::CpuTime);
         }
         self.offset = 0;
     }
@@ -38,6 +56,9 @@ impl View {
                 Sort::Name => (a.name.cmp(&b.name), true),
                 Sort::Pid => (a.pid.cmp(&b.pid), true),
                 Sort::Threads => (a.threads.cmp(&b.threads), true),
+                Sort::Parent => (a.parent_pid.cmp(&b.parent_pid),true),
+                Sort::CpuTime => optional_cmp(a.cpu_ticks,b.cpu_ticks,u64::cmp),
+                Sort::Private => optional_cmp(a.private_bytes,b.private_bytes,u64::cmp),
                 Sort::Cpu => optional_cmp(a.cpu, b.cpu, f64::total_cmp),
                 Sort::Memory => optional_cmp(a.working_set, b.working_set, u64::cmp),
             };
@@ -116,7 +137,7 @@ pub fn frame_hit(width: i32, height: i32, x: i32, y: i32, maximized: bool) -> is
 mod tests {
     use super::*;
     fn row(pid: u32, cpu: Option<f64>) -> ProcessRow {
-        ProcessRow { pid, name: format!("app{pid}"), threads: pid, cpu, working_set: cpu.map(|v| v as u64), key: Some(ProcessKey { pid, creation: 5 }) }
+        ProcessRow { pid, parent_pid:pid/2, name: format!("app{pid}"), threads: pid, cpu, working_set: cpu.map(|v| v as u64), private_bytes:cpu.map(|v|v as u64*2),cpu_ticks:cpu.map(|v|v as u64*100), key: Some(ProcessKey { pid, creation: 5 }) }
     }
     #[test]
     fn unavailable_metrics_last_and_filter_clamps_offset() {
@@ -160,10 +181,28 @@ mod tests {
         assert_eq!(frame_hit(900,600,0,0,true),2);
     }
     #[test]
+    fn tab_navigation_and_details_sort() {
+        assert_eq!(Tab::hit(18,50),Some(Tab::Processes));
+        assert_eq!(Tab::hit(180,50),Some(Tab::Performance));
+        assert_eq!(Tab::hit(300,50),Some(Tab::Details));
+        assert_eq!(Tab::hit(430,50),None);
+        assert_eq!(Tab::Processes.next().next(),Tab::Details);
+        assert_eq!(Tab::Details.label(),"Подробности");
+        assert!(!Tab::Performance.is_list());
+        assert!(Tab::Details.is_list());
+        assert!(!Tab::Processes.accepts_sort(Sort::Private));
+        assert!(Tab::Details.accepts_sort(Sort::Private));
+        let data=[row(42,Some(7.0)),row(7,None),row(8,Some(12.0))];
+        let mut v=View::default();
+        for sort in [Sort::Private,Sort::CpuTime] {
+            v.choose_sort(sort);v.rebuild(&data,3);assert_eq!(v.indices,[2,0,1]);
+        }
+    }
+    #[test]
     fn sorts_other_columns() {
         let data = [row(9, Some(10.0)), row(2, None)];
         let mut v = View::default();
-        for sort in [Sort::Name, Sort::Pid, Sort::Threads, Sort::Memory] {
+        for sort in [Sort::Name, Sort::Pid, Sort::Threads, Sort::Memory,Sort::Parent] {
             v.choose_sort(sort);
             v.rebuild(&data, 2);
             assert_eq!(v.indices.len(), 2);

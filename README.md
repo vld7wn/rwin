@@ -5,7 +5,7 @@ The target is direct, verified, reversible replacement of agreed Windows
 user-facing components on Home and Pro, with an original Liquid Glass design
 system. It is not a kernel replacement or an overlay on stock Explorer.
 
-**Current state: v0.4.0 preview, not a Windows shell or installer.** The workspace
+**Current state: v0.5.0 preview, not a Windows shell or installer.** The workspace
 contains read-only host diagnostics, a module dependency model, original visual
 tokens, a native process monitor with explicit guarded process control, and an integration review gate. No system replacement or configuration changes are implemented.
 
@@ -17,6 +17,7 @@ tokens, a native process monitor with explicit guarded process control, and an i
 
 - [Native monitor v0.3.0 ADR](docs/adr/0003-monitor-frame-and-control.md)
 - [Native benchmark and optical glass v0.4.0 ADR](docs/adr/0004-benchmark-and-optical-glass.md)
+- [Desktop Acrylic and task-monitor sections v0.5.0 ADR](docs/adr/0005-desktop-acrylic-and-tabs.md)
 
 ## Development
 
@@ -52,7 +53,7 @@ cache, with no desktop capture or continuous animation. Process and memory
 metrics are sampled via documented Win32 query APIs once per second
 (three seconds in eco mode). Sampling stops while minimized. The list
 supports column sorting, text/PID filtering, scrolling, light/dark and
-three material profiles (Glass, Crystal and Solid), a custom resizable caption, and bounded CPU/memory histories. Glass and Crystal use scene-local curved refraction, directional highlights and inner rims; the text remains opaque. The cache is at most 640 × 420 × 4 bytes, with no background rendering timer. The footer displays the monitor's own working set
+three material profiles (Glass, Crystal and Solid), a custom resizable caption, and bounded CPU/memory histories. Glass and Crystal request the documented Windows Desktop Acrylic system backdrop behind the entire client area. RWin draws its own premultiplied transparent tint, glass rims and individually composited crisp glyphs over it. The material and actual blur depend on Windows settings, driver and composition support; if DWM rejects the request or the alpha surface fails, the previous opaque optical scene is used. There is no screen capture. The cache remains bounded at 640 × 420 × 4 bytes, and the paint buffer is a reusable 128-row stripe plus a 64-row glyph mask, with no continuous animation or background rendering timer. The footer displays the monitor's own working set
 and CPU share. CPU values require two samples; inaccessible values are not
 treated as zero. Working set includes shared pages and is not private memory.
 The prototype is unsigned; browser or SmartScreen reputation warnings may
@@ -62,16 +63,16 @@ Performance goals on the real test VM: working set at or below 20 MiB and
 average CPU below 1% in eco mode. A user-provided 60-second-class v0.3.0
 measurement on a modified Windows 11 Pro VM reported 0.285% average CPU,
 16.79 MiB mean working set and 16.84 MiB sampled maximum. The polling/material
-settings were not recorded. This is a useful reference, not a v0.4.0 result.
+settings were not recorded. This is a useful historical reference, not a v0.5.0 result. The v0.4.0 Windows CI 10-second run observed 0.273% CPU and 15.94 MiB mean working set; it was not the same test VM.
 
 **Native benchmark:** press F5 or click Test (Тест F5), leave the window open
 and unchanged for 60 seconds, and read the results at the bottom of the window.
 The existing polling timer collects current-process CPU time, working set
 and private committed bytes through native APIs; no script, extra process,
-administrator rights or system configuration changes are required.
+administrator rights or system configuration changes are required. CPU/working set reports concern RWin only, not additional work in dwm.exe or GPU.
 CPU is normalized across logical processors, and memory averages/maxima
 are sampled, not lifetime peaks. Changing theme, material, polling interval,
-moving/resizing, minimizing or requesting process termination cancels an active
+moving/resizing, switching tab, minimizing or requesting process termination cancels an active
 test. F5 cancels or starts a new test. For a second benchmark, switch to Eco
 with F4 and wait for the UI to settle before starting F5 again. The optional
 PowerShell script remains for independent external CI measurement.
@@ -81,8 +82,15 @@ termination. Default confirmation is No. The operation rejects critical,
 known shell/system, Windows-directory, same-PID and other-user/session
 targets. OS permissions apply; no elevation or debug privilege is requested.
 Unsaved data may be lost if the selected process is forcibly terminated.
-System replacement, advanced GPU/disk/network metrics, accessibility
-integration and desktop-backdrop refraction remain future work.
+The three working sections are Processes, Performance (live CPU and RAM
+history, logical processors, thread/process counts, available physical
+memory, uptime) and Details (PID, observed parent PID, CPU share, cumulative
+CPU seconds, working set, private committed bytes, threads). Click a tab
+or use F6. Private bytes and cumulative CPU are read from the same existing
+process query; unavailable values remain dashes. Parent PID is informational,
+not an identity token. Application history, Startup, Users, Services,
+advanced GPU/disk/network metrics, accessibility, custom refraction of
+actual desktop imagery and system replacement remain future work.
 
 ## License
 
@@ -96,7 +104,7 @@ RWin — самостоятельная системная среда для Win
 единый оригинальный дизайн Liquid Glass и прямая, проверяемая, обратимая
 системная интеграция согласно ТЗ. Ядро Windows и защитные механизмы сохраняются.
 
-Текущая версия — v0.4.0 preview, **не готовая оболочка и не установщик**.
+Текущая версия — v0.5.0 preview, **не готовая оболочка и не установщик**.
 Четыре библиотеки и диагностическое приложение собираются на Fedora без
 сторонних Cargo-зависимостей; команды выше подходят для локальной проверки.
 `status` читает сведения об окружении, `modules` показывает каталог модулей,
@@ -115,9 +123,18 @@ RWin — самостоятельная системная среда для Win
 По истечении минуты внизу отображаются средняя загрузка ЦП, средний и
 максимальный измеренный рабочий набор, а также private bytes. Для сравнения
 режимов запускайте отдельный тест после переключения F3/F4 и не изменяйте окно.
-Glass и Crystal получили более прозрачные слои, преломление собственного фона
-по краям, направленную подсветку и мягкую тень. Рабочий стол за окном пока
-не просвечивает. Завершение выбранного обычного процесса требует
+В v0.5.0 Glass и Crystal запрашивают настоящий Desktop Acrylic через DWM.
+Вся клиентская область окна получает полупрозрачную тонировку, блики и
+собственные стеклянные края, текст отрисовывается отдельной маской с
+альфа-композицией. Реальная степень размытия зависит от Windows и драйвера:
+на виртуальной машине или при отключённых эффектах возможно непрозрачное
+оформление. При ошибке используется резервный рендерер v0.4.0.
+F6 или щелчок по вкладке — «Процессы», «Производительность» и «Подробности».
+Графики производительности показывают ЦП и память, подробности — PID, PPID,
+накопленное время ЦП, рабочий набор, private bytes и потоки.
+История приложений, автозагрузка, пользователи и службы будут добавляться
+следующими итерациями. Собственное преломление реального рабочего стола
+пока не реализовано: размытие выполняет DWM. Завершение выбранного обычного процесса требует
 подтверждения; защищённые цели отклоняются. EXE не подписан: предупреждения
 браузера возможны, контрольные суммы прилагаются к артефакту CI.
 
