@@ -5,7 +5,7 @@ The target is direct, verified, reversible replacement of agreed Windows
 user-facing components on Home and Pro, with an original Liquid Glass design
 system. It is not a kernel replacement or an overlay on stock Explorer.
 
-**Current state: v0.5.0 preview, not a Windows shell or installer.** The workspace
+**Current state: v0.5.1 preview, not a Windows shell or installer.** The workspace
 contains read-only host diagnostics, a module dependency model, original visual
 tokens, a native process monitor with explicit guarded process control, and an integration review gate. No system replacement or configuration changes are implemented.
 
@@ -18,6 +18,7 @@ tokens, a native process monitor with explicit guarded process control, and an i
 - [Native monitor v0.3.0 ADR](docs/adr/0003-monitor-frame-and-control.md)
 - [Native benchmark and optical glass v0.4.0 ADR](docs/adr/0004-benchmark-and-optical-glass.md)
 - [Desktop Acrylic and task-monitor sections v0.5.0 ADR](docs/adr/0005-desktop-acrylic-and-tabs.md)
+- [Clear glass and independent window chrome v0.5.1 ADR](docs/adr/0006-clear-glass.md)
 
 ## Development
 
@@ -53,7 +54,7 @@ cache, with no desktop capture or continuous animation. Process and memory
 metrics are sampled via documented Win32 query APIs once per second
 (three seconds in eco mode). Sampling stops while minimized. The list
 supports column sorting, text/PID filtering, scrolling, light/dark and
-three material profiles (Glass, Crystal and Solid), a custom resizable caption, and bounded CPU/memory histories. Glass and Crystal request the documented Windows Desktop Acrylic system backdrop behind the entire client area. RWin draws its own premultiplied transparent tint, glass rims and individually composited crisp glyphs over it. The material and actual blur depend on Windows settings, driver and composition support; if DWM rejects the request or the alpha surface fails, the previous opaque optical scene is used. There is no screen capture. The cache remains bounded at 640 × 420 × 4 bytes, and the paint buffer is a reusable 128-row stripe plus a 64-row glyph mask, with no continuous animation or background rendering timer. The footer displays the monitor's own working set
+three material profiles (Glass, Crystal and Solid), a custom resizable caption, and bounded CPU/memory histories. Glass and Crystal use real per-pixel translucent cold-blue glass by default (Clear), with thin borders, rounded corners and a single custom caption. F7 requests documented Desktop Acrylic (DWM blur); Windows or a VM may return an opaque material. If the request fails, Clear is attempted. Clear itself does not blur or refract the desktop. No screen capture or continuous animation. The material cache is bounded at 640 × 420 × 4 bytes; Clear uses one full-size 32-bit DIB (up to 4,194,304 pixels) and a 64-row glyph mask; DWM uses the smaller striped surface. If presentation fails or exceeds the allocation cap, the opaque renderer is used. The footer displays the monitor's own working set
 and CPU share. CPU values require two samples; inaccessible values are not
 treated as zero. Working set includes shared pages and is not private memory.
 The prototype is unsigned; browser or SmartScreen reputation warnings may
@@ -104,7 +105,7 @@ RWin — самостоятельная системная среда для Win
 единый оригинальный дизайн Liquid Glass и прямая, проверяемая, обратимая
 системная интеграция согласно ТЗ. Ядро Windows и защитные механизмы сохраняются.
 
-Текущая версия — v0.5.0 preview, **не готовая оболочка и не установщик**.
+Текущая версия — v0.5.1 preview, **не готовая оболочка и не установщик**.
 Четыре библиотеки и диагностическое приложение собираются на Fedora без
 сторонних Cargo-зависимостей; команды выше подходят для локальной проверки.
 `status` читает сведения об окружении, `modules` показывает каталог модулей,
@@ -123,18 +124,18 @@ RWin — самостоятельная системная среда для Win
 По истечении минуты внизу отображаются средняя загрузка ЦП, средний и
 максимальный измеренный рабочий набор, а также private bytes. Для сравнения
 режимов запускайте отдельный тест после переключения F3/F4 и не изменяйте окно.
-В v0.5.0 Glass и Crystal запрашивают настоящий Desktop Acrylic через DWM.
-Вся клиентская область окна получает полупрозрачную тонировку, блики и
-собственные стеклянные края, текст отрисовывается отдельной маской с
-альфа-композицией. Реальная степень размытия зависит от Windows и драйвера:
-на виртуальной машине или при отключённых эффектах возможно непрозрачное
-оформление. При ошибке используется резервный рендерер v0.4.0.
+В v0.5.1 Glass и Crystal используют собственное прозрачное стекло Clear:
+холодная синяя тонировка, тонкие светлые кромки и скругления, без захвата
+экрана. F7 переключает на системный Desktop Acrylic (размытие DWM), которое
+зависит от Windows и драйвера и может выглядеть непрозрачным. Clear сам по себе
+не размывает реальный фон. При ошибке используется непрозрачный резервный режим.
+Повторный замер F5 необходим: Clear использует полноразмерный буфер окна.
 F6 или щелчок по вкладке — «Процессы», «Производительность» и «Подробности».
 Графики производительности показывают ЦП и память, подробности — PID, PPID,
 накопленное время ЦП, рабочий набор, private bytes и потоки.
 История приложений, автозагрузка, пользователи и службы будут добавляться
 следующими итерациями. Собственное преломление реального рабочего стола
-пока не реализовано: размытие выполняет DWM. Завершение выбранного обычного процесса требует
+пока не реализовано: размытие выполняет DWM в отдельном режиме. Завершение выбранного обычного процесса требует
 подтверждения; защищённые цели отклоняются. EXE не подписан: предупреждения
 браузера возможны, контрольные суммы прилагаются к артефакту CI.
 

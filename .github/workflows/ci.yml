@@ -100,12 +100,12 @@ jobs:
           Copy-Item scripts/discovery/collect-baseline.ps1 dist
           Copy-Item scripts/benchmark/measure-rwin.ps1 dist
           @(
-            'RWin 0.5.0 preview; unsigned tools; sampling is read-only.'
+            'RWin 0.5.1 preview; unsigned tools; sampling is read-only.'
             'Open rwin-taskmgr.exe directly. Use PowerShell for rwin-diagnostics.exe status.'
             'F2 theme, F3 Glass / Crystal / Solid, F4 economical polling (3 seconds).',
             'F5 or Test button: native 60-second CPU and memory benchmark. No PowerShell needed.',
             'F6 cycles Processes / Performance / Details; tabs are also clickable.',
-            'Glass and Crystal request Desktop Acrylic from the Windows compositor. Windows or a VM may supply a solid fallback.',
+            'Glass and Crystal use true tinted per-pixel transparency (Clear). F7 switches to optional Desktop Acrylic blur; Clear does not blur. Windows may supply a solid DWM fallback.',
             'No screen capture and no changes to Windows settings.' ,
             'Keep mode and geometry unchanged until finished. Mean/max memory is sampled.'
             'CPU/memory values unavailable to the current user are displayed as dashes.'
@@ -123,7 +123,7 @@ jobs:
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: rwin-v0.5.0-windows-x64
+          name: rwin-v0.5.1-windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 7

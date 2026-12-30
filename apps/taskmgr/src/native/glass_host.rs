@@ -1,5 +1,5 @@
-//! Own alpha drawing layer on top of documented Windows desktop acrylic.
-//! No screenshots, layered-window opacity hacks, or extra render thread.
+//! Premultiplied alpha drawing for independent Clear glass or system Acrylic.
+//! No desktop readback or additional render thread.
 use super::{Handle, Rect, Point, Font, BitmapInfo, BitmapHeader, draw_text_raw, fill_raw, polyline_raw};
 use rwin_ui::{Color,ThemeMode};
 use rwin_ui::glass::{GlassFrame, premultiplied, over};
@@ -11,6 +11,8 @@ use std::ptr::null_mut;
 struct Margins { left:i32,right:i32,top:i32,bottom:i32 }
 #[repr(C)]
 struct HighContrast { size:u32, flags:u32, scheme:*mut u16 }
+#[repr(C)]
+struct BlendFunction { operation:u8, flags:u8, constant_alpha:u8, alpha_format:u8 }
 
 #[link(name="dwmapi")]
 unsafe extern "system" {
@@ -21,6 +23,9 @@ unsafe extern "system" {
 #[link(name="user32")]
 unsafe extern "system" {
     fn SystemParametersInfoW(action:u32,param:u32,value:*mut c_void,flags:u32)->i32;
+    fn GetWindowLongPtrW(hwnd:Handle,index:i32)->isize;
+    fn SetWindowLongPtrW(hwnd:Handle,index:i32,value:isize)->isize;
+    fn UpdateLayeredWindow(hwnd:Handle,dst:Handle,position:*const Point,size:*const Point,src:Handle,origin:*const Point,key:u32,blend:*const BlendFunction,flags:u32)->i32;
 }
 #[link(name="gdi32")]
 unsafe extern "system" {
@@ -31,6 +36,18 @@ unsafe extern "system" {
     fn DeleteObject(object:Handle)->i32;
     fn GdiFlush()->i32;
     fn BitBlt(dst:Handle,x:i32,y:i32,w:i32,h:i32,src:Handle,sx:i32,sy:i32,rop:u32)->i32;
+}
+
+/// Change only the current window's extended style, never OS settings.
+pub(super) fn set_layered(hwnd:Handle,enabled:bool)->bool {
+    const LAYERED:isize=0x00080000;
+    // SAFETY: HWND belongs to the UI thread; GWL_EXSTYLE returns its flags.
+    unsafe {
+        let old=GetWindowLongPtrW(hwnd,-20);
+        let new=if enabled {old|LAYERED} else {old&!LAYERED};
+        if new!=old {SetWindowLongPtrW(hwnd,-20,new);}
+        (GetWindowLongPtrW(hwnd,-20)&LAYERED!=0)==enabled
+    }
 }
 
 fn attribute(hwnd:Handle,id:u32,value:u32)->bool {
@@ -77,7 +94,7 @@ struct Dib {
 }
 impl Dib {
     fn new(width:i32,height:i32)->Option<Self> {
-        if width<=0 || width>MAX_WIDTH || height<=0 || height>STRIPE_HEIGHT {return None;}
+        if width<=0 || width>MAX_WIDTH || height<=0 || i64::from(width)*i64::from(height)>4_194_304 {return None;}
         let info=BitmapInfo{header:BitmapHeader{size:size_of::<BitmapHeader>() as u32,width,height:-height,
             planes:1,bit_count:32,compression:0,size_image:0,xppm:0,yppm:0,colors_used:0,colors_important:0},colors:[0]};
         let mut bits=null_mut();
@@ -125,14 +142,16 @@ pub(super) struct Surface {
     stripe:Dib, mask:Dib, y:i32, rows:i32, xmap:Vec<usize>, source_width:u32,
 }
 impl Surface {
-    pub(super) fn new(width:i32)->Option<Self> {
-        Some(Self{stripe:Dib::new(width,STRIPE_HEIGHT)?,mask:Dib::new(width,MASK_HEIGHT)?,
+    pub(super) fn new(width:i32)->Option<Self> {Self::with_height(width,STRIPE_HEIGHT)}
+    pub(super) fn with_height(width:i32,height:i32)->Option<Self> {
+        Some(Self{stripe:Dib::new(width,height)?,mask:Dib::new(width,MASK_HEIGHT)?,
             y:0,rows:0,xmap:Vec::new(),source_width:0})
     }
     pub(super) fn width(&self)->i32 {self.stripe.width}
+    pub(super) fn height(&self)->i32 {self.stripe.height}
     pub(super) fn step()->i32 {STRIPE_HEIGHT}
     pub(super) fn prepare(&mut self,frame:&GlassFrame,y:i32,height:i32) {
-        self.y=y;self.rows=(height-y).clamp(0,STRIPE_HEIGHT);
+        self.y=y;self.rows=(height-y).clamp(0,self.stripe.height);
         let width=self.width() as usize;
         if self.source_width!=frame.width {
             self.xmap=(0..width).map(|x|x*frame.width as usize/width).collect();
@@ -150,6 +169,14 @@ impl Surface {
     pub(super) fn present(&self,dc:Handle)->bool {
         // SAFETY: live window paint DC, live selected BGRA DIB, and valid rectangle.
         unsafe {BitBlt(dc,0,self.y,self.width(),self.rows,self.stripe.dc,0,0,0x00cc0020)!=0}
+    }
+    pub(super) fn present_clear(&self,hwnd:Handle)->bool {
+        let size=Point{x:self.width(),y:self.height()};
+        let origin=Point{x:0,y:0};
+        let blend=BlendFunction{operation:0,flags:0,constant_alpha:255,alpha_format:1};
+        // SAFETY: full-window premultiplied 32-bit DIB, size and source origin
+        // remain valid throughout the call; null destination keeps position.
+        unsafe {GdiFlush();UpdateLayeredWindow(hwnd,null_mut(),std::ptr::null(),&size,self.stripe.dc,&origin,0,&blend,2)!=0}
     }
     fn intersects(&self,r:Rect)->bool {
         r.right>0 && r.left<self.width() && r.bottom>self.y && r.top<self.y+self.rows

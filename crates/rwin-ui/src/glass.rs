@@ -125,9 +125,18 @@ fn backdrop(theme: Theme, x: f32, y: f32) -> Color {
 }
 
 impl GlassFrame {
-    /// Own tint, rims and highlights over the *real* system acrylic.
-    /// The DWM supplies the blurred desktop; no screen pixels are read.
+    /// Own cold-blue glass over the documented system Acrylic backdrop.
     pub fn render_overlay(client_width:u32,client_height:u32,panels:&[Panel],theme:Theme)->Self {
+        Self::render_material(client_width,client_height,panels,theme,false,false)
+    }
+
+    /// True per-pixel translucency. The desktop compositor blends underlying
+    /// windows directly; this path does not claim to blur or refract them.
+    pub fn render_clear(client_width:u32,client_height:u32,panels:&[Panel],theme:Theme,maximized:bool)->Self {
+        Self::render_material(client_width,client_height,panels,theme,true,maximized)
+    }
+
+    fn render_material(client_width:u32,client_height:u32,panels:&[Panel],theme:Theme,clear:bool,maximized:bool)->Self {
         let (cw,ch)=(client_width.max(1),client_height.max(1));
         let scale=1.5_f32.max(cw as f32/MAX_WIDTH as f32).max(ch as f32/MAX_HEIGHT as f32);
         let width=((cw as f32/scale).ceil() as u32).clamp(1,MAX_WIDTH);
@@ -135,35 +144,37 @@ impl GlassFrame {
         let (w,h)=(width as usize,height as usize);
         let (sx,sy)=(cw as f32/w as f32,ch as f32/h as f32);
         let aa=sx.max(sy);
-        let high=theme.quality==Quality::High;
         let dark=theme.mode==ThemeMode::Dark;
-        let tint=theme.palette.background;
-        let reflection=if dark {Color(210,240,255)} else {Color(255,255,255)};
-        let shade=if dark {Color(2,7,18)} else {Color(87,105,126)};
-        let (base_alpha,panel_alpha):(u8,u8) = match theme.quality {
-            Quality::High => (22,48),
-            Quality::Balanced => (44,76),
-            Quality::Solid => (255,255),
+        let high=theme.quality==Quality::High;
+        let (top,bottom,pane,reflection)=if dark {
+            (Color(35,65,88),Color(15,28,44),Color(49,83,110),Color(205,235,255))
+        } else {
+            (Color(221,240,250),Color(190,213,231),Color(246,252,255),Color(255,255,255))
         };
-        let mut pixels=vec![premultiplied(tint,base_alpha);w*h];
-        // Nonuniform edge highlight for the outer window, without painting
-        // an opaque full-surface background over the system material.
-        let strength=if high {0.72} else {0.50};
+        let base_alpha=if theme.quality==Quality::Solid {255} else if clear {if high {184} else {205}} else if high {50} else {72};
+        let pane_alpha=if high {24} else {36};
+        let window=Panel{x:0,y:0,width:cw as i32,height:ch as i32,radius:if maximized {0} else {20}};
+        let mut pixels=vec![0;w*h];
         for y in 0..h {
             for x in 0..w {
                 let (cx,cy)=((x as f32+0.5)*sx,(y as f32+0.5)*sy);
-                let d=cx.min(cw as f32-cx).min(cy.min(ch as f32-cy));
-                let rim=(1.0-d/(aa*1.6)).clamp(0.0,1.0);
-                if rim>0.0 {
-                    let ix=y*w+x;
-                    let light=if cx<aa*2.0 || cy<aa*2.0 {reflection} else {shade};
-                    pixels[ix]=over(pixels[ix],premultiplied(light,(rim*strength*180.0) as u8));
-                }
+                let v=cy/ch as f32;
+                let glow=(1.0-cx/cw as f32)*0.12;
+                let tint=blend(top,bottom,(v*0.82+0.08-glow).clamp(0.0,1.0));
+                let (d,nx,ny)=lens_edge(window,cx,cy);
+                let coverage=if clear && !maximized {(0.5-d/aa).clamp(0.0,1.0)} else {1.0};
+                if coverage==0.0 {continue;}
+                let mut pixel=premultiplied(tint,(base_alpha as f32*coverage) as u8);
+                let rim=(1.0-d.abs()/(aa*1.35)).clamp(0.0,1.0);
+                let facing=(-nx*0.55-ny*0.85).max(0.0);
+                let shine=rim*(0.30+0.45*facing)*coverage;
+                pixel=over(pixel,premultiplied(reflection,(shine*255.0) as u8));
+                pixels[y*w+x]=pixel;
             }
         }
         for &p in panels {
             if p.width<=0 || p.height<=0 {continue;}
-            let pad=8.0+aa;
+            let pad=aa+1.0;
             let x0=(((p.x as f32-pad)/sx).floor() as usize).min(w);
             let x1=(((p.x as f32+p.width as f32+pad)/sx).ceil() as usize).min(w);
             let y0=(((p.y as f32-pad)/sy).floor() as usize).min(h);
@@ -172,24 +183,13 @@ impl GlassFrame {
                 for x in x0..x1 {
                     let (cx,cy)=((x as f32+0.5)*sx,(y as f32+0.5)*sy);
                     let (d,nx,ny)=lens_edge(p,cx,cy);
-                    let i=y*w+x;
-                    if d>0.0 && d<8.0 {
-                        let drop=1.0-d/8.0;
-                        pixels[i]=over(pixels[i],premultiplied(shade,(drop*drop*(12.0+22.0*ny.max(0.0))) as u8));
-                    }
                     let coverage=(0.5-d/aa).clamp(0.0,1.0);
                     if coverage==0.0 {continue;}
-                    let depth=(-d).max(0.0);
-                    let facing=(-nx*0.48-ny*0.88).clamp(-1.0,1.0);
-                    let outer=(1.0-depth/(aa*1.25).max(2.2)).max(0.0);
-                    let lip=(1.0-(depth-4.2).abs()/3.0).max(0.0);
-                    let top=(1.0-(cy-p.y as f32)/p.height as f32).clamp(0.0,1.0);
-                    let tint_alpha=(f32::from(panel_alpha)*coverage) as u8;
-                    let mut pixel=over(pixels[i],premultiplied(theme.palette.solid_surface,tint_alpha));
-                    let sheen=(top.powi(3)*0.065+outer*strength*(0.40+facing.max(0.0)*0.6)
-                        +lip*strength*(0.10+facing.max(0.0)*0.20))*coverage;
-                    pixel=over(pixel,premultiplied(reflection,(sheen.clamp(0.0,1.0)*255.0) as u8));
-                    pixels[i]=pixel;
+                    let i=y*w+x;
+                    let facing=(-nx*0.48-ny*0.88).max(0.0);
+                    let rim=(1.0-d.abs()/(aa*1.05)).clamp(0.0,1.0);
+                    let pixel=over(pixels[i],premultiplied(pane,(pane_alpha as f32*coverage) as u8));
+                    pixels[i]=over(pixel,premultiplied(reflection,(rim*(0.20+0.25*facing)*coverage*255.0) as u8));
                 }
             }
         }
@@ -306,6 +306,20 @@ mod tests {
         }
         let large=GlassFrame::render_overlay(7680,4320,&[],theme(Quality::High));
         assert!(large.pixels.len()<=MAX_WIDTH as usize*MAX_HEIGHT as usize);
+    }
+    #[test]
+    fn clear_glass_is_translucent_cool_and_rounded() {
+        for mode in [ThemeMode::Dark,ThemeMode::Light] {
+            for q in [Quality::Balanced,Quality::High] {
+                let f=GlassFrame::render_clear(980,720,&[],Theme::new(mode,q,Motion::Reduced),false);
+                let center=f.pixels[(f.height/2*f.width+f.width/2) as usize];
+                assert_eq!(f.pixels[0],0);
+                assert!((170..=210).contains(&(center>>24)));
+                assert!(f.pixels.iter().all(|&p| ((p>>16)&255)<=p>>24 && ((p>>8)&255)<=p>>24 && (p&255)<=p>>24));
+                assert!(f.pixels.len()<=MAX_WIDTH as usize*MAX_HEIGHT as usize);
+                assert!(GlassFrame::render_clear(980,720,&[],Theme::new(mode,q,Motion::Reduced),true).pixels[0]>>24>0);
+            }
+        }
     }
     #[test]
     fn memory_is_bounded_even_for_large_windows() {

@@ -1,6 +1,6 @@
 //! Single-window native host. No embedded browser, capture or render thread.
 //! Unsafe calls are confined to this ABI boundary.
-use std::cell::RefCell;
+use std::cell::{Cell,RefCell};
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
@@ -69,15 +69,19 @@ unsafe extern "system" {
     fn PostQuitMessage(code: i32);
     fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
     fn GetClientRect(hwnd: Handle, rect: *mut Rect) -> i32;
+    fn GetDC(hwnd:Handle)->Handle;
+    fn ReleaseDC(hwnd:Handle,dc:Handle)->i32;
     fn BeginPaint(hwnd: Handle, paint: *mut Paint) -> Handle;
     fn EndPaint(hwnd: Handle, paint: *const Paint) -> i32;
     fn InvalidateRect(hwnd: Handle, rect: *const Rect, erase: i32) -> i32;
+    fn PostMessageW(hwnd:Handle,message:u32,wp:Wparam,lp:Lparam)->i32;
     fn SetTimer(hwnd: Handle, id: usize, milliseconds: u32, proc: Handle) -> usize;
     fn KillTimer(hwnd: Handle, id: usize) -> i32;
     fn DrawTextW(dc: Handle, text: *const u16, count: i32, rect: *mut Rect, format: u32) -> i32;
     fn FillRect(dc: Handle, rect: *const Rect, brush: Handle) -> i32;
     fn ScreenToClient(hwnd: Handle, point: *mut Point) -> i32;
     fn IsZoomed(hwnd: Handle) -> i32;
+    fn IsIconic(hwnd:Handle)->i32;
     fn MonitorFromWindow(hwnd: Handle, flags: u32) -> Handle;
     fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> i32;
     fn SetWindowPos(hwnd: Handle, after: Handle, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
@@ -117,6 +121,7 @@ const WM_CREATE: u32 = 0x0001;
 const WM_DESTROY: u32 = 0x0002;
 const WM_SIZE: u32 = 0x0005;
 const WM_PAINT: u32 = 0x000f;
+const WM_CLEAR_PAINT:u32=0x8001;
 const WM_CLOSE: u32 = 0x0010;
 const WM_ERASEBKGND: u32 = 0x0014;
 const WM_GETMINMAXINFO: u32 = 0x0024;
@@ -167,6 +172,10 @@ struct State {
     view: View,
     tab: Tab,
     acrylic: bool,
+    clear: bool,
+    prefer_blur: bool,
+    presented: bool,
+    clear_pending: Cell<bool>,
     surface: Option<Surface>,
     theme: Theme,
     frame: Option<(i32, i32, GlassFrame)>,
@@ -191,7 +200,7 @@ struct State {
 }
 impl State {
     fn new() -> Self {
-        Self { sampler: Sampler::default(), snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,acrylic:false,surface:None,
+        Self { sampler: Sampler::default(), snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,acrylic:false,clear:false,prefer_blur:false,presented:false,clear_pending:Cell::new(false),surface:None,
             theme: Theme::new(ThemeMode::Dark, Quality::Balanced, Motion::Reduced), frame: None,
             fonts: Fonts::new(), timer_running: false, eco: false, width: 900, height: 640,
             error: None, pending_surrogate: None, wheel_remainder: 0,
@@ -204,9 +213,22 @@ impl State {
     fn rows_y(&self)->i32 {self.header_y()+30}
     fn visible(&self) -> usize { ((self.height - FOOTER - self.rows_y()).max(0) / ROW_HEIGHT) as usize }
     fn configure_glass(&mut self,hwnd:Handle) {
-        self.acrylic=glass_host::configure(hwnd,self.theme.mode,self.theme.quality!=Quality::Solid);
+        let requested=self.theme.quality!=Quality::Solid;
+        self.acrylic=false;
+        if !requested || self.prefer_blur {glass_host::set_layered(hwnd,false);}
+        self.acrylic=glass_host::configure(hwnd,self.theme.mode,requested && self.prefer_blur);
+        self.clear=requested && !self.acrylic && glass_host::set_layered(hwnd,true);
         self.frame=None;
-        if !self.acrylic {self.surface=None;}
+        self.surface=None;
+        self.presented=false;
+    }
+    fn backend_name(&self)->&'static str {
+        if self.clear {"Clear"} else if self.acrylic {"DWM"} else {"Solid"}
+    }
+    fn toggle_blur(&mut self,hwnd:Handle) {
+        self.cancel_benchmark("изменён графический режим");
+        self.prefer_blur=!self.prefer_blur;
+        self.configure_glass(hwnd);
     }
     fn choose_tab(&mut self,tab:Tab) {
         if self.tab==tab{return;}
@@ -242,8 +264,17 @@ impl State {
         self.refresh_view();
     }
     fn invalidate(&self, hwnd: Handle) {
-        // SAFETY: valid window on owning UI thread, no erasing or callbacks here.
-        unsafe { InvalidateRect(hwnd, null(), 0); }
+        // A layered window owns its presentation: do not rely on Windows
+        // generating WM_PAINT for a window without a redirection bitmap.
+        if self.clear {
+            if !self.clear_pending.replace(true) {
+                // SAFETY: a private message, no pointers or cross-thread data.
+                if unsafe{PostMessageW(hwnd,WM_CLEAR_PAINT,0,0)}==0 {self.clear_pending.set(false);}
+            }
+        } else {
+            // SAFETY: valid window on owning UI thread; no background erase.
+            unsafe {InvalidateRect(hwnd,null(),0);}
+        }
     }
     fn start_timer(&mut self, hwnd: Handle) {
         if !self.timer_running {
@@ -293,7 +324,7 @@ impl State {
                 self.benchmark_note = Some(format!("Тест {:.1} с · {} · {} · {}/{} · {}",
                     report.elapsed.as_secs_f64(), report.samples,
                     if self.eco {"Эко"} else {"1 с"}, self.material_name(),
-                    if self.acrylic {"DWM"} else {"Solid"},self.tab.label()));
+                    self.backend_name(),self.tab.label()));
                 self.benchmark_report = Some(report);
                 self.measurement = None;
             }
@@ -328,7 +359,7 @@ impl State {
         self.configure_glass(hwnd);
     }
     fn panels(&self) -> [Panel; 4] {
-        let p=|x,y,width,height|Panel{x,y,width,height,radius:22};
+        let p=|x,y,width,height|Panel{x,y,width,height,radius:12};
         let empty=p(0,0,0,0);
         match self.tab {
             Tab::Processes=>{
@@ -417,14 +448,37 @@ impl State {
             self.action_status = None;
         }
     }
+    fn paint_now(&mut self,hwnd:Handle) {
+        let mut rect=Rect::default();
+        // SAFETY: temporary client DC belongs to this live HWND, released here.
+        unsafe {
+            if GetClientRect(hwnd,&mut rect)==0 {return;}
+            let dc=GetDC(hwnd);
+            if !dc.is_null(){self.paint(hwnd,dc,rect.right,rect.bottom);ReleaseDC(hwnd,dc);}
+        }
+    }
     fn paint(&mut self, hwnd:Handle, dc: Handle, w: i32, h: i32) {
         if w <= 0 || h <= 0 { return; }
         if self.width != w || self.height != h { self.cancel_benchmark("изменён размер окна"); self.width = w; self.height = h; self.refresh_view(); }
         let panels = self.panels();
         if self.frame.is_none() || (!self.resizing && self.frame.as_ref().is_some_and(|(a,b,_)| *a != w || *b != h)) {
-            let frame=if self.acrylic {GlassFrame::render_overlay(w as u32,h as u32,&panels,self.theme)}
+            let frame=if self.clear {GlassFrame::render_clear(w as u32,h as u32,&panels,self.theme,self.maximized)}
+                else if self.acrylic {GlassFrame::render_overlay(w as u32,h as u32,&panels,self.theme)}
                 else {GlassFrame::render(w as u32,h as u32,&panels,self.theme)};
             self.frame=Some((w,h,frame));
+        }
+        if self.clear {
+            let mut surface=self.surface.take().filter(|s|s.width()==w && s.height()==h)
+                .or_else(||Surface::with_height(w,h));
+            if let (Some(s),Some((_,_,frame)))=(&mut surface,&self.frame) {
+                s.prepare(frame,0,h);
+                self.draw_content(&mut Canvas::Acrylic(s),w,h,panels);
+                if s.present_clear(hwnd) {self.presented=true;self.surface=surface;return;}
+            }
+            self.cancel_benchmark("прозрачная поверхность недоступна");
+            self.clear=false;
+            glass_host::set_layered(hwnd,false);
+            self.frame=Some((w,h,GlassFrame::render(w as u32,h as u32,&panels,self.theme)));
         }
         if self.acrylic {
             let mut surface=self.surface.take().filter(|s|s.width()==w).or_else(||Surface::new(w));
@@ -435,7 +489,7 @@ impl State {
                     self.draw_content(&mut Canvas::Acrylic(s),w,h,panels);
                     if !s.present(dc) {ok=false;break;}
                 }
-                if ok {self.surface=surface;return;}
+                if ok {self.presented=true;self.surface=surface;return;}
             }
             // No alpha surface or presentation error: reset the full-client
             // extension before painting the existing opaque material.
@@ -458,10 +512,11 @@ impl State {
             }
         }
         self.draw_content(&mut Canvas::Opaque(dc),w,h,panels);
+        self.presented=true;
     }
     fn draw_content(&self, dc:&mut Canvas<'_>, w:i32,h:i32,panels:[Panel;4]) {
         let mut palette = self.theme.palette;
-        if self.acrylic && self.theme.mode==ThemeMode::Dark {
+        if (self.acrylic || self.clear) && self.theme.mode==ThemeMode::Dark {
             palette.secondary_text=Color(211,224,237);
             palette.accent=Color(172,228,243);
         }
@@ -469,12 +524,25 @@ impl State {
         let normal = &self.fonts.normal;
         let bold = &self.fonts.bold;
         text(dc,Rect::new(22,5,w-140,CAPTION_HEIGHT),"RWin  /  Диспетчер задач",bold,palette.text,false);
-        for (i, (button, glyph)) in [(Caption::Close,"×"),(Caption::Maximize,if self.maximized {"❐"} else {"□"}),(Caption::Minimize,"−")].into_iter().enumerate() {
+        for (i, button) in [Caption::Close,Caption::Maximize,Caption::Minimize].into_iter().enumerate() {
             let x = w - (i as i32+1)*CAPTION_BUTTON_WIDTH;
             if self.pressed == Some(Action::Caption(button)) {
                 fill(dc, Rect::new(x+3,4,x+CAPTION_BUTTON_WIDTH-3,CAPTION_HEIGHT-3),palette.border);
             }
-            text_center(dc,Rect::new(x,3,x+CAPTION_BUTTON_WIDTH,CAPTION_HEIGHT),glyph,large,palette.text);
+            let cx=x+CAPTION_BUTTON_WIDTH/2;
+            let cy=CAPTION_HEIGHT/2;
+            let mut stroke=|coords:&[(i32,i32)]| {
+                let points:Vec<_>=coords.iter().map(|&(x,y)|Point{x:cx+x,y:cy+y}).collect();
+                dc.polyline(&points,palette.text);
+            };
+            match button {
+                Caption::Close=>{stroke(&[(-5,-5),(5,5)]);stroke(&[(-5,5),(5,-5)]);}
+                Caption::Maximize=>{
+                    if self.maximized {stroke(&[(-2,-5),(5,-5),(5,2)]);stroke(&[(-5,-2),(2,-2),(2,5),(-5,5),(-5,-2)]);}
+                    else {stroke(&[(-5,-5),(5,-5),(5,5),(-5,5),(-5,-5)]);}
+                }
+                Caption::Minimize=>stroke(&[(-5,2),(5,2)]),
+            }
         }
         let right = w-MARGIN;
         for tab in Tab::ALL {
@@ -564,7 +632,8 @@ impl State {
             else if let Some(status)=&self.action_status {status}
             else if let Some(note)=&self.benchmark_note {note}
             else if self.theme.quality==Quality::Solid {"Solid · непрозрачный режим"}
-            else if self.acrylic {"Acrylic · запрос DWM"}
+            else if self.clear {"Clear · стекло без размытия · F7"}
+            else if self.acrylic {"Acrylic · размытие DWM · F7"}
             else {"Стекло · непрозрачный резервный режим"};
         let own = self.snapshot.processes.iter().find(|r| r.pid == std::process::id());
         let own_mem = own.and_then(|r| r.working_set).map_or("—".into(),|v|format!("{:.1} МиБ",v as f64/1048576.0));
@@ -790,7 +859,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
                     s.cpu_history.clear();
                     s.memory_history.clear();
                 } else {
-                    if s.maximized != (wp==2) {s.cancel_benchmark("изменён размер окна");}
+                    if s.maximized != (wp==2) {s.cancel_benchmark("изменён размер окна");s.frame=None;}
                     s.maximized=wp==2;
                     if !s.timer_running && !s.resizing { s.refresh(); s.start_timer(hwnd); }
                     s.invalidate(hwnd);
@@ -808,6 +877,10 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
             0
         }
         WM_TIMER if wp==TIMER => { with_state(|s| { if s.timer_running { s.refresh(); s.benchmark_tick(); s.invalidate(hwnd); } }); 0 }
+        WM_CLEAR_PAINT=>{
+            with_state(|s|{s.clear_pending.set(false);/* SAFETY: live HWND on owning UI thread. */ if s.clear && unsafe{IsIconic(hwnd)==0} {s.paint_now(hwnd);}});
+            0
+        }
         WM_PAINT => {
             // SAFETY: zero valid for PAINTSTRUCT; pair BeginPaint/EndPaint unconditionally.
             let mut paint:Paint=unsafe { std::mem::zeroed() };
@@ -816,7 +889,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
             let mut rect=Rect::default();
             // SAFETY: valid writable RECT and current window.
             unsafe { GetClientRect(hwnd,&mut rect); }
-            if !dc.is_null() { with_state(|s| s.paint(hwnd,dc,rect.right,rect.bottom)); }
+            if !dc.is_null() { with_state(|s| {if !s.clear || !s.clear_pending.get() {s.paint(hwnd,dc,rect.right,rect.bottom);}}); }
             // SAFETY: matching BeginPaint and initialized PAINTSTRUCT.
             unsafe { EndPaint(hwnd,&paint); }
             0
@@ -842,6 +915,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
                 match wp {
                     0x71=>s.toggle_theme(hwnd), 0x72=>s.toggle_material(hwnd), 0x73=>s.toggle_eco(hwnd),
                     0x75=>{if lp&(1<<30)==0{s.choose_tab(s.tab.next());}},
+                    0x76=>{if lp&(1<<30)==0{s.toggle_blur(hwnd);}},
                     0x74=>{if lp&(1<<30)==0 {s.toggle_benchmark();}},
                     0x26=>s.scroll(-1),0x28=>s.scroll(1),0x21=>s.scroll(-page),0x22=>s.scroll(page),
                     0x24=>s.view.offset=0,0x23=>s.scroll(isize::MAX),
@@ -913,9 +987,9 @@ pub fn run(smoke: bool, benchmark_smoke: bool)->Result<(),()> {
     // SAFETY: class data and NUL-terminated name are valid during RegisterClassW.
     if unsafe {RegisterClassW(&wc)}==0{return Err(());}
     STATE.with(|slot| *slot.borrow_mut()=Some(State::new()));
-    // SAFETY: registered class, live UTF-16 window name, top-level standard overlapped window.
-    let hwnd=unsafe {CreateWindowExW(0,class.as_ptr(),title.as_ptr(),0x00cf0000,
-        i32::MIN,i32::MIN,980,720,null_mut(),null_mut(),instance,null_mut())};
+    // SAFETY: registered class, live UTF-16 window name, top-level resizable popup with an independent caption.
+    let hwnd=unsafe {CreateWindowExW(0x00040000,class.as_ptr(),title.as_ptr(),0x800f0000,
+        80,80,980,720,null_mut(),null_mut(),instance,null_mut())};
     if hwnd.is_null(){drop(STATE.with(|s|s.borrow_mut().take()));return Err(());}
     with_state(|s|s.configure_glass(hwnd));
     // SAFETY: valid HWND on owning thread.
@@ -925,19 +999,24 @@ pub fn run(smoke: bool, benchmark_smoke: bool)->Result<(),()> {
         ShowWindow(hwnd,5);
         UpdateWindow(hwnd);
     }
+    with_state(|s|{if !s.presented {s.paint_now(hwnd);}});
     if smoke {
-        let mut painted = with_state(|s| s.frame.is_some() && s.timer_running && !s.snapshot.processes.is_empty()).unwrap_or(false);
+        let mut painted = with_state(|s| s.presented && s.frame.is_some() && s.timer_running && !s.snapshot.processes.is_empty()).unwrap_or(false);
         for tab in [Tab::Performance,Tab::Details,Tab::Processes] {
-            with_state(|s|{s.choose_tab(tab);s.invalidate(hwnd);});
+            with_state(|s|{s.choose_tab(tab);s.paint_now(hwnd);});
             // SAFETY: forces any invalidated test window region to paint synchronously.
             unsafe {UpdateWindow(hwnd);}
-            painted &= with_state(|s|s.tab==tab && s.frame.is_some()).unwrap_or(false);
+            painted &= with_state(|s|s.tab==tab && s.frame.is_some() && s.presented).unwrap_or(false);
         }
         for _ in 0..3 {
-            with_state(|s|{s.toggle_material(hwnd);s.invalidate(hwnd);});
+            with_state(|s|{s.toggle_material(hwnd);s.paint_now(hwnd);});
             // SAFETY: live test window, synchronous paint.
             unsafe {UpdateWindow(hwnd);}
-            painted &= with_state(|s|s.frame.is_some()).unwrap_or(false);
+            painted &= with_state(|s|s.frame.is_some() && s.presented).unwrap_or(false);
+        }
+        for _ in 0..2 {
+            with_state(|s|{s.toggle_blur(hwnd);s.paint_now(hwnd);});
+            painted &= with_state(|s|s.frame.is_some() && s.presented).unwrap_or(false);
         }
         // SAFETY: live test window, no active state borrow.
         unsafe { DestroyWindow(hwnd); }
