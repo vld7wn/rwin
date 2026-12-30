@@ -127,16 +127,16 @@ impl Theme {
         };
         let material = match quality {
             Quality::High => GlassMaterial {
-                blur_dp: 32,
-                surface_opacity: 0.58,
-                highlight_opacity: 0.22,
+                blur_dp: 18,
+                surface_opacity: 0.23,
+                highlight_opacity: 0.68,
                 refraction_enabled: true,
             },
             Quality::Balanced => GlassMaterial {
-                blur_dp: 16,
-                surface_opacity: 0.82,
-                highlight_opacity: 0.11,
-                refraction_enabled: false,
+                blur_dp: 10,
+                surface_opacity: 0.42,
+                highlight_opacity: 0.45,
+                refraction_enabled: true,
             },
             Quality::Solid => GlassMaterial {
                 blur_dp: 0,
@@ -202,7 +202,7 @@ mod tests {
             assert!((0.0..=1.0).contains(&material.highlight_opacity));
         }
         assert!(high.refraction_enabled);
-        assert!(!balanced.refraction_enabled);
+        assert!(balanced.refraction_enabled);
         assert!(!solid.refraction_enabled);
         assert_eq!(solid.surface_opacity, 1.0);
         assert_eq!(solid.blur_dp, 0);

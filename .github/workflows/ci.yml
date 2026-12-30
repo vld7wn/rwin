@@ -47,7 +47,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($mode in @('--self-test', '--ui-smoke')) {
+          foreach ($mode in @('--self-test', '--ui-smoke', '--benchmark-smoke')) {
             $p = Start-Process -FilePath "$PWD\target\release\rwin-taskmgr.exe" -ArgumentList $mode -PassThru
             if (-not $p.WaitForExit(30000)) {
               $p.Kill()
@@ -100,12 +100,14 @@ jobs:
           Copy-Item scripts/discovery/collect-baseline.ps1 dist
           Copy-Item scripts/benchmark/measure-rwin.ps1 dist
           @(
-            'RWin 0.3.0 preview; unsigned tools; sampling is read-only.'
+            'RWin 0.4.0 preview; unsigned tools; sampling is read-only.'
             'Open rwin-taskmgr.exe directly. Use PowerShell for rwin-diagnostics.exe status.'
-            'F2 theme, F3 material, F4 economical polling (3 seconds).'
+            'F2 theme, F3 Glass / Crystal / Solid, F4 economical polling (3 seconds).',
+            'F5 or Test button: native 60-second CPU and memory benchmark. No PowerShell needed.',
+            'Keep mode and geometry unchanged until finished. Mean/max memory is sampled.'
             'CPU/memory values unavailable to the current user are displayed as dashes.'
             'Select one ordinary process and confirm before termination; protected processes are refused.'
-            'Benchmark in PowerShell: .\measure-rwin.ps1 -Mode eco'
+            'Optional independent developer benchmark: measure-rwin.ps1 (not required).',
             'No system replacement or installation is included.'
             'Source: https://github.com/vld7wn/rwin'
           ) | Set-Content -Encoding utf8 dist/README.txt
@@ -118,7 +120,7 @@ jobs:
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: rwin-v0.3.0-windows-x64
+          name: rwin-v0.4.0-windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 7

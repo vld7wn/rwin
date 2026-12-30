@@ -1,6 +1,8 @@
 //! Read-only metrics and narrowly scoped, explicitly requested process control.
 use std::collections::HashMap;
 
+pub mod benchmark;
+
 #[cfg(windows)]
 mod windows;
 

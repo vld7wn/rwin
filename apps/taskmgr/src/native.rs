@@ -4,6 +4,8 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
+use rwin_platform::monitor::benchmark::{Benchmark, Report, self_counters};
 use rwin_platform::monitor::{Sampler, Snapshot, process_action_allowed, terminate_selected};
 use rwin_ui::{Color, Motion, Quality, Theme, ThemeMode};
 use rwin_ui::glass::{GlassFrame, Panel};
@@ -106,7 +108,8 @@ const ROW_HEIGHT: i32 = 29;
 const TABLE_Y: i32 = 214;
 const HEADER_Y: i32 = 258;
 const ROWS_Y: i32 = 288;
-const FOOTER: i32 = 28;
+const FOOTER: i32 = 55;
+const BENCHMARK_DURATION: Duration = Duration::from_secs(60);
 const MARGIN: i32 = 16;
 const WM_CREATE: u32 = 0x0001;
 const WM_DESTROY: u32 = 0x0002;
@@ -152,7 +155,9 @@ impl Fonts {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Action { Caption(Caption), Terminate }
+enum Action { Caption(Caption), Terminate, Benchmark }
+
+struct Measurement { started: Instant, duration: Duration, counters: Benchmark }
 
 struct State {
     sampler: Sampler,
@@ -175,6 +180,9 @@ struct State {
     pressed: Option<Action>,
     action_status: Option<String>,
     confirming: bool,
+    measurement: Option<Measurement>,
+    benchmark_report: Option<Report>,
+    benchmark_note: Option<String>,
 }
 impl State {
     fn new() -> Self {
@@ -183,7 +191,8 @@ impl State {
             fonts: Fonts::new(), timer_running: false, eco: false, width: 900, height: 640,
             error: None, pending_surrogate: None, wheel_remainder: 0,
             cpu_history: History::default(), memory_history: History::default(),
-            resizing: false, maximized: false, pressed: None, action_status: None, confirming: false }
+            resizing: false, maximized: false, pressed: None, action_status: None, confirming: false,
+            measurement: None, benchmark_report: None, benchmark_note: None }
     }
     fn visible(&self) -> usize { ((self.height - FOOTER - ROWS_Y).max(0) / ROW_HEIGHT) as usize }
     fn refresh_view(&mut self) {
@@ -224,7 +233,53 @@ impl State {
         }
         self.timer_running = false;
     }
+    fn benchmark_button(&self) -> Rect {
+        Rect::new(self.width-135, self.height-27, self.width-20, self.height-4)
+    }
+    fn start_benchmark(&mut self, duration: Duration) {
+        self.benchmark_report = None;
+        self.benchmark_note = None;
+        self.action_status = None;
+        if !self.timer_running || self.resizing || self.confirming || self.error.is_some() {
+            self.benchmark_note = Some("Тест недоступен: опрос приостановлен или завершился ошибкой".into());
+            return;
+        }
+        let started = Instant::now();
+        match self_counters().ok().and_then(Benchmark::new) {
+            Some(counters) => self.measurement = Some(Measurement { started, duration, counters }),
+            None => self.benchmark_note = Some("Не удалось прочитать счётчики RWin".into()),
+        }
+    }
+    fn cancel_benchmark(&mut self, reason: &str) {
+        if self.measurement.take().is_some() {
+            self.benchmark_note = Some(format!("Тест отменён: {reason}"));
+        }
+    }
+    fn toggle_benchmark(&mut self) {
+        if self.measurement.is_some() { self.cancel_benchmark("пользователем"); }
+        else { self.start_benchmark(BENCHMARK_DURATION); }
+    }
+    fn benchmark_tick(&mut self) {
+        if self.error.is_some() { self.cancel_benchmark("ошибка опроса"); return; }
+        let Some(test) = &mut self.measurement else { return; };
+        let elapsed = test.started.elapsed();
+        match self_counters().ok().and_then(|sample| test.counters.observe(elapsed, sample)) {
+            Some(report) if elapsed >= test.duration => {
+                self.benchmark_note = Some(format!("Тест {:.1} с · {} замеров · {} · {}",
+                    report.elapsed.as_secs_f64(), report.samples,
+                    if self.eco {"Эко"} else {"1 с"}, self.material_name()));
+                self.benchmark_report = Some(report);
+                self.measurement = None;
+            }
+            Some(_) => {}
+            None => self.cancel_benchmark("счётчики недоступны или изменились"),
+        }
+    }
+    fn material_name(&self) -> &'static str {
+        match self.theme.quality { Quality::Solid => "Solid", Quality::Balanced => "Glass", Quality::High => "Crystal" }
+    }
     fn toggle_eco(&mut self, hwnd: Handle) {
+        self.cancel_benchmark("изменён интервал опроса");
         let was_running = self.timer_running;
         self.stop_timer(hwnd);
         self.eco = !self.eco;
@@ -233,22 +288,24 @@ impl State {
         if was_running { self.start_timer(hwnd); }
     }
     fn toggle_theme(&mut self) {
+        self.cancel_benchmark("изменена тема");
         let mode = if self.theme.mode == ThemeMode::Dark { ThemeMode::Light } else { ThemeMode::Dark };
         self.theme = Theme::new(mode, self.theme.quality, Motion::Reduced);
         self.frame = None;
     }
     fn toggle_material(&mut self) {
+        self.cancel_benchmark("изменён материал");
         let quality = match self.theme.quality {
-            Quality::Balanced => Quality::Solid, Quality::Solid => Quality::High, Quality::High => Quality::Balanced
+            Quality::Balanced => Quality::High, Quality::High => Quality::Solid, Quality::Solid => Quality::Balanced
         };
         self.theme = Theme::new(self.theme.mode, quality, Motion::Reduced);
         self.frame = None;
     }
     fn panels(&self) -> [Panel; 4] {
         let card_w = (self.width - MARGIN * 4) / 3;
-        let card = |i| Panel { x: MARGIN + (card_w + MARGIN) * i, y: 78, width: card_w, height: 124, radius: 16 };
+        let card = |i| Panel { x: MARGIN + (card_w + MARGIN) * i, y: 78, width: card_w, height: 124, radius: 22 };
         [card(0), card(1), card(2), Panel { x: MARGIN, y: TABLE_Y, width: self.width - MARGIN * 2,
-            height: (self.height - TABLE_Y - FOOTER).max(0), radius: 16 }]
+            height: (self.height - TABLE_Y - FOOTER).max(0), radius: 22 }]
     }
     fn columns(&self) -> [i32; 6] {
         let left = MARGIN + 12;
@@ -287,6 +344,10 @@ impl State {
     }
     fn hit_action(&self, x: i32, y: i32) -> Option<Action> {
         if let Some(button) = caption_button(self.width,x,y) { return Some(Action::Caption(button)); }
+        let r = self.benchmark_button();
+        if self.timer_running && (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y) {
+            return Some(Action::Benchmark);
+        }
         if (self.width-168..self.width-28).contains(&x) && (TABLE_Y+7..HEADER_Y-4).contains(&y)
             && self.can_terminate() { return Some(Action::Terminate); }
         None
@@ -309,7 +370,7 @@ impl State {
     }
     fn paint(&mut self, dc: Handle, w: i32, h: i32) {
         if w <= 0 || h <= 0 { return; }
-        if self.width != w || self.height != h { self.width = w; self.height = h; self.refresh_view(); }
+        if self.width != w || self.height != h { self.cancel_benchmark("изменён размер окна"); self.width = w; self.height = h; self.refresh_view(); }
         let panels = self.panels();
         if self.frame.is_none() || (!self.resizing && self.frame.as_ref().is_some_and(|(a,b,_)| *a != w || *b != h)) {
             self.frame = Some((w,h,GlassFrame::render(w as u32,h as u32,&panels,self.theme)));
@@ -321,9 +382,9 @@ impl State {
                 size_image: 0, xppm: 0, yppm: 0, colors_used: 0, colors_important: 0 }, colors: [0] };
             // SAFETY: DC is valid inside BeginPaint; top-down 32-bit DIB has exactly width*height pixels.
             // HALFTONE smooths edges without allocating a permanent full-size image.
-            // Solid/Eco and an active resize use the cheaper stretch mode.
+            // Solid and an active resize use the cheaper stretch mode.
             unsafe {
-                let smooth = !self.eco && !self.resizing && self.theme.quality != Quality::Solid;
+                let smooth = !self.resizing && self.theme.quality != Quality::Solid;
                 SetStretchBltMode(dc, if smooth {4} else {3});
                 if smooth { SetBrushOrgEx(dc,0,0,null_mut()); }
                 StretchDIBits(dc, 0, 0, w, h, 0, 0, frame.width as i32, frame.height as i32,
@@ -344,8 +405,8 @@ impl State {
         let right = w-MARGIN;
         text(dc, Rect::new(22,CAPTION_HEIGHT,w-290,74), "Процессы", large, palette.text, false);
         text(dc,Rect::new(right-270,CAPTION_HEIGHT,right-184,74),"Тема F2",normal,palette.secondary_text,true);
-        let material = match self.theme.quality { Quality::Solid => "Solid F3", Quality::Balanced => "Glass F3", Quality::High => "High F3" };
-        text(dc,Rect::new(right-184,CAPTION_HEIGHT,right-90,74),material,normal,palette.secondary_text,true);
+        let material = format!("{} F3", self.material_name());
+        text(dc,Rect::new(right-184,CAPTION_HEIGHT,right-90,74),&material,normal,palette.secondary_text,true);
         text(dc,Rect::new(right-90,CAPTION_HEIGHT,right,74),if self.eco {"Эко 3с F4"} else {"1с F4"},normal,palette.accent,true);
         let cpu = self.snapshot.cpu.map_or("—".into(), |v| format!("{v:.1}%"));
         let mem = self.snapshot.memory.map_or("—".into(), |m| format!("{:.1} / {:.1} ГиБ", m.used() as f64/1073741824.0, m.total as f64/1073741824.0));
@@ -406,12 +467,27 @@ impl State {
         let footer = if self.error.is_some() {"Ошибка опроса · данные могут устареть"}
             else if !self.timer_running {"Опрос приостановлен"}
             else if let Some(status)=&self.action_status {status}
-            else {"Выберите процесс · Delete — завершение с подтверждением"};
+            else if let Some(note)=&self.benchmark_note {note}
+            else {"Delete — завершение с подтверждением"};
         let own = self.snapshot.processes.iter().find(|r| r.pid == std::process::id());
         let own_mem = own.and_then(|r| r.working_set).map_or("—".into(),|v|format!("{:.1} МиБ",v as f64/1048576.0));
         let own_cpu = own.and_then(|r| r.cpu).map_or("—".into(),|v|format!("{v:.1}%"));
-        text(dc,Rect::new(20,h-FOOTER,w-230,h),footer,normal,palette.secondary_text,false);
-        text(dc,Rect::new(w-230,h-FOOTER,w-20,h),&format!("RWin: {own_mem} · {own_cpu}"),normal,palette.accent,true);
+        text(dc,Rect::new(20,h-FOOTER,w-230,h-28),footer,normal,palette.secondary_text,false);
+        text(dc,Rect::new(w-230,h-FOOTER,w-20,h-28),&format!("RWin: {own_mem} · {own_cpu}"),normal,palette.accent,true);
+        const MIB: f64 = 1048576.0;
+        let status = if let Some(test) = &self.measurement {
+            format!("Замер: {} / {} с · сохраняйте текущий режим",
+                test.started.elapsed().as_secs().min(test.duration.as_secs()), test.duration.as_secs())
+        } else if let Some(r) = self.benchmark_report {
+            // CPU is normalized across logical processors. Memory mean/max are sampled.
+            format!("ЦП {:.3}% · RAM ср/макс {:.2}/{:.2} · Private {:.2}/{:.2} МиБ",
+                r.average_cpu, r.average_working_set/MIB, r.max_working_set as f64/MIB,
+                r.average_private_bytes/MIB, r.max_private_bytes as f64/MIB)
+        } else { "Минутный замер ЦП, RAM и private bytes".into() };
+        let button = self.benchmark_button();
+        text(dc,Rect::new(20,h-28,button.left-6,h),&status,normal,palette.text,false);
+        fill(dc,button,if self.pressed==Some(Action::Benchmark) {palette.border} else {palette.solid_surface});
+        text_center(dc,button,if self.measurement.is_some() {"Стоп F5"} else {"Тест F5"},bold,palette.accent);
     }
 }
 fn text(dc: Handle, bounds: Rect, value: &str, font: &Font, color: Color, right: bool) {
@@ -476,6 +552,7 @@ fn confirm_termination(hwnd: Handle) {
         if !s.can_terminate() {return None;}
         let row=s.view.selected_row(&s.snapshot.processes)?;
         let result=Some((row.key?,row.name.clone()));
+        s.cancel_benchmark("запрошено завершение процесса");
         s.confirming=true;
         result
     }).flatten();
@@ -500,6 +577,7 @@ fn confirm_termination(hwnd: Handle) {
 fn perform_action(hwnd:Handle,action:Action) {
     match action {
         Action::Terminate=>confirm_termination(hwnd),
+        Action::Benchmark=>{with_state(|s|{s.toggle_benchmark();s.invalidate(hwnd);});}
         Action::Caption(button)=>{
             // SAFETY: valid owning window, no active state borrow; standard
             // ShowWindow commands and DestroyWindow may dispatch messages.
@@ -570,11 +648,13 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
         WM_SIZE => {
             with_state(|s| {
                 if wp==1 {
+                    s.cancel_benchmark("окно свёрнуто");
                     s.stop_timer(hwnd);
                     s.sampler.reset();
                     s.cpu_history.clear();
                     s.memory_history.clear();
                 } else {
+                    if s.maximized != (wp==2) {s.cancel_benchmark("изменён размер окна");}
                     s.maximized=wp==2;
                     if !s.timer_running && !s.resizing { s.refresh(); s.start_timer(hwnd); }
                     s.invalidate(hwnd);
@@ -583,7 +663,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
             0
         }
         WM_ENTERSIZEMOVE => {
-            with_state(|s|{s.resizing=true;s.stop_timer(hwnd);});
+            with_state(|s|{s.cancel_benchmark("перемещение или изменение размера окна");s.resizing=true;s.stop_timer(hwnd);});
             0
         }
         WM_EXITSIZEMOVE => {
@@ -591,7 +671,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
                 s.refresh();s.start_timer(hwnd);s.invalidate(hwnd);});
             0
         }
-        WM_TIMER if wp==TIMER => { with_state(|s| { if s.timer_running { s.refresh(); s.invalidate(hwnd); } }); 0 }
+        WM_TIMER if wp==TIMER => { with_state(|s| { if s.timer_running { s.refresh(); s.benchmark_tick(); s.invalidate(hwnd); } }); 0 }
         WM_PAINT => {
             // SAFETY: zero valid for PAINTSTRUCT; pair BeginPaint/EndPaint unconditionally.
             let mut paint:Paint=unsafe { std::mem::zeroed() };
@@ -625,6 +705,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
                 let page=s.visible().max(1) as isize;
                 match wp {
                     0x71=>s.toggle_theme(), 0x72=>s.toggle_material(), 0x73=>s.toggle_eco(hwnd),
+                    0x74=>{if lp&(1<<30)==0 {s.toggle_benchmark();}},
                     0x26=>s.scroll(-1),0x28=>s.scroll(1),0x21=>s.scroll(-page),0x22=>s.scroll(page),
                     0x24=>s.view.offset=0,0x23=>s.scroll(isize::MAX),
                     _=>return false,
@@ -682,7 +763,7 @@ pub fn self_test()->bool {
     let Ok(b)=sampler.sample() else {return false;};
     b.cpu.is_some() && b.processes.iter().any(|r|r.pid==std::process::id() && r.working_set.is_some())
 }
-pub fn run(smoke: bool)->Result<(),()> {
+pub fn run(smoke: bool, benchmark_smoke: bool)->Result<(),()> {
     let class=wide("RWinProcessMonitor");
     let title=wide("RWin — Диспетчер процессов");
     // SAFETY: NULL requests current executable module; cursor resource is standard IDC_ARROW.
@@ -713,6 +794,10 @@ pub fn run(smoke: bool)->Result<(),()> {
         drop(STATE.with(|s|s.borrow_mut().take()));
         return if painted { Ok(()) } else { Err(()) };
     }
+    if benchmark_smoke {
+        with_state(|s| s.start_benchmark(Duration::from_secs(10)));
+    }
+    let mut benchmark_passed = false;
     // SAFETY: MSG is all integral fields and nullable pointer, zero valid.
     let mut msg:Message=unsafe{std::mem::zeroed()};
     let result=loop {
@@ -721,7 +806,21 @@ pub fn run(smoke: bool)->Result<(),()> {
         if result<=0{break result;}
         // SAFETY: valid retrieved message, dispatch synchronously.
         unsafe{TranslateMessage(&msg);DispatchMessageW(&msg);}
+        if benchmark_smoke {
+            let finished = with_state(|s| {
+                if s.measurement.is_some() { None }
+                else { Some(s.benchmark_report.is_some_and(|r| r.elapsed >= Duration::from_secs(10)
+                    && r.samples >= 2 && r.average_working_set > 0.0 && r.average_cpu.is_finite()
+                    && r.average_private_bytes > 0.0)) }
+            }).flatten();
+            if let Some(passed) = finished {
+                benchmark_passed = passed;
+                // SAFETY: live test window, state borrow released.
+                unsafe { DestroyWindow(hwnd); }
+                break 0;
+            }
+        }
     };
     drop(STATE.with(|s|s.borrow_mut().take()));
-    if result<0 || msg.wparam!=0 {Err(())} else {Ok(())}
+    if result<0 || (benchmark_smoke && !benchmark_passed) || (!benchmark_smoke && msg.wparam!=0) {Err(())} else {Ok(())}
 }

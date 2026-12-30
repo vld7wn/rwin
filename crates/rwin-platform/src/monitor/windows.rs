@@ -31,10 +31,10 @@ struct MemoryStatus {
 }
 #[repr(C)]
 #[derive(Default)]
-struct ProcessMemory {
+struct ProcessMemoryEx {
     size: u32, page_faults: u32, peak_working_set: usize, working_set: usize,
     peak_paged_pool: usize, paged_pool: usize, peak_nonpaged_pool: usize,
-    nonpaged_pool: usize, pagefile: usize, peak_pagefile: usize,
+    nonpaged_pool: usize, pagefile: usize, peak_pagefile: usize, private_usage: usize,
 }
 
 #[link(name = "kernel32")]
@@ -56,7 +56,7 @@ unsafe extern "system" {
     fn GetProcessTimes(process: Handle, creation: *mut FileTime, exit: *mut FileTime,
         kernel: *mut FileTime, user: *mut FileTime) -> i32;
     fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
-    fn K32GetProcessMemoryInfo(process: Handle, counters: *mut ProcessMemory, size: u32) -> i32;
+    fn K32GetProcessMemoryInfo(process: Handle, counters: *mut ProcessMemoryEx, size: u32) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -100,15 +100,37 @@ fn process_metrics(pid: u32) -> (Option<(u64, u64)>, Option<u64>) {
     };
     let (mut creation, mut exit, mut kernel, mut user) =
         (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
-    let mut m = ProcessMemory { size: size_of::<ProcessMemory>() as u32, ..Default::default() };
+    let mut m = ProcessMemoryEx { size: size_of::<ProcessMemoryEx>() as u32, ..Default::default() };
     // SAFETY: held valid process handle and correctly sized initialized outputs.
     let (ok_time, ok_mem) = unsafe {
         (GetProcessTimes(handle.0, &mut creation, &mut exit, &mut kernel, &mut user) != 0,
-        K32GetProcessMemoryInfo(handle.0, &mut m, size_of::<ProcessMemory>() as u32) != 0)
+        K32GetProcessMemoryInfo(handle.0, &mut m, size_of::<ProcessMemoryEx>() as u32) != 0)
     };
     (ok_time.then(|| (creation.ticks(), kernel.ticks().saturating_add(user.ticks()))),
         ok_mem.then_some(m.working_set as u64))
 }
+/// PROCESS_MEMORY_COUNTERS_EX and process CPU ticks for the current process.
+pub(super) fn self_counters() -> Result<super::benchmark::Counters, String> {
+    let (mut creation, mut exit, mut kernel, mut user) =
+        (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
+    let mut m = ProcessMemoryEx { size: size_of::<ProcessMemoryEx>() as u32, ..Default::default() };
+    // SAFETY: the current process pseudohandle is not owned; all outputs
+    // are writable and correctly sized. Only read-only APIs are called.
+    let (ok, processors) = unsafe {
+        let process = GetCurrentProcess();
+        (GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) != 0
+            && K32GetProcessMemoryInfo(process, &mut m, size_of::<ProcessMemoryEx>() as u32) != 0,
+            GetActiveProcessorCount(0xffff))
+    };
+    if !ok || processors == 0 { return Err("Process counters unavailable".into()); }
+    Ok(super::benchmark::Counters {
+        cpu_ticks: kernel.ticks().checked_add(user.ticks()).ok_or("CPU counter overflow")?,
+        working_set: m.working_set as u64,
+        private_bytes: m.private_usage as u64,
+        logical_processors: processors,
+    })
+}
+
 pub(super) fn collect() -> Result<RawSample, String> {
     let ticks = system_ticks();
     let memory = memory();
@@ -142,7 +164,7 @@ pub(super) fn collect() -> Result<RawSample, String> {
 const _: () = {
     assert!(size_of::<ProcessEntry>() == 568);
     assert!(size_of::<MemoryStatus>() == 64);
-    assert!(size_of::<ProcessMemory>() == 72);
+    assert!(size_of::<ProcessMemoryEx>() == 80);
 };
 
 fn session_id(pid: u32) -> Option<u32> {

@@ -1,10 +1,9 @@
-//! Low-resolution, cached, scene-local glass. No desktop capture or render loop.
-//! The caller owns the cache and invalidates it only on geometry/theme changes.
+//! Cached scene-local optical glass. The only source image is RWin's own
+//! procedural background; no desktop readback, GPU dependency or render loop.
+use crate::{Color, Quality, Theme, ThemeMode};
 
-use crate::{Color, Theme, ThemeMode};
-
-pub const MAX_WIDTH: u32 = 480;
-pub const MAX_HEIGHT: u32 = 270;
+pub const MAX_WIDTH: u32 = 640;
+pub const MAX_HEIGHT: u32 = 420;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Panel {
@@ -35,123 +34,224 @@ fn blend(a: Color, b: Color, weight: f32) -> Color {
     Color(mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2))
 }
 
-// Separable bounded box blur. Intermediate buffers are dropped after caching.
+// Separable sliding-sum box blur: each line is linear in its length.
 fn blur(src: &[u32], w: usize, h: usize, r: usize) -> Vec<u32> {
     let pass = |input: &[u32], horizontal: bool| {
         let mut out = vec![0; input.len()];
-        for y in 0..h {
-            for x in 0..w {
-                let (mut sums, mut count) = ([0_u32; 3], 0_u32);
-                for k in 0..=r * 2 {
-                    let offset = k as isize - r as isize;
-                    let sx = if horizontal { (x as isize + offset).clamp(0, w as isize - 1) as usize } else { x };
-                    let sy = if horizontal { y } else { (y as isize + offset).clamp(0, h as isize - 1) as usize };
-                    let Color(red, green, blue) = unpack(input[sy * w + sx]);
-                    sums[0] += u32::from(red);
-                    sums[1] += u32::from(green);
-                    sums[2] += u32::from(blue);
-                    count += 1;
-                }
-                out[y * w + x] = pack(Color((sums[0] / count) as u8, (sums[1] / count) as u8, (sums[2] / count) as u8));
+        let (lines, len) = if horizontal { (h,w) } else { (w,h) };
+        let index = |line: usize, pos: isize| {
+            let pos = pos.clamp(0, len as isize-1) as usize;
+            if horizontal { line*w+pos } else { pos*w+line }
+        };
+        let r = r as isize;
+        let count = (2*r+1) as i32;
+        let channels = |p| { let Color(a,b,c) = unpack(p); [i32::from(a), i32::from(b), i32::from(c)] };
+        for line in 0..lines {
+            let mut sum = [0;3];
+            for k in -r..=r {
+                let c = channels(input[index(line,k)]);
+                for i in 0..3 { sum[i] += c[i]; }
+            }
+            for pos in 0..len as isize {
+                out[index(line,pos)] = pack(Color((sum[0]/count) as u8,(sum[1]/count) as u8,(sum[2]/count) as u8));
+                let remove = channels(input[index(line,pos-r)]);
+                let add = channels(input[index(line,pos+r+1)]);
+                for i in 0..3 { sum[i] += add[i]-remove[i]; }
             }
         }
         out
     };
-    pass(&pass(src, true), false)
+    pass(&pass(src,true),false)
 }
 
-fn signed_distance(p: Panel, x: f32, y: f32) -> f32 {
-    let half_w = p.width as f32 * 0.5;
-    let half_h = p.height as f32 * 0.5;
-    let radius = (p.radius.max(0) as f32).min(half_w).min(half_h);
-    let qx = (x - (p.x as f32 + half_w)).abs() - half_w + radius;
-    let qy = (y - (p.y as f32 + half_h)).abs() - half_h + radius;
-    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius
+// Distance and outward unit normal of a rounded rectangle. The normal
+// displaces scene samples on *all* four edges and around the curved corners.
+fn lens_edge(p: Panel, x: f32, y: f32) -> (f32, f32, f32) {
+    let hw = p.width as f32 * 0.5;
+    let hh = p.height as f32 * 0.5;
+    let r = (p.radius.max(0) as f32).min(hw).min(hh);
+    let dx = x - (p.x as f32 + hw);
+    let dy = y - (p.y as f32 + hh);
+    let qx = dx.abs()-hw+r;
+    let qy = dy.abs()-hh+r;
+    let (ax,ay) = (qx.max(0.0),qy.max(0.0));
+    let length = ax.hypot(ay);
+    let distance = length+qx.max(qy).min(0.0)-r;
+    let (nx,ny) = if length > 0.0 { (ax/length*dx.signum(),ay/length*dy.signum()) }
+        else if qx > qy { (dx.signum(),0.0) } else { (0.0,dy.signum()) };
+    (distance,nx,ny)
+}
+
+fn sample(src: &[u32], w: usize, h: usize, x: f32, y: f32) -> Color {
+    let x = x.clamp(0.0, w as f32-1.0);
+    let y = y.clamp(0.0, h as f32-1.0);
+    let (ix,iy) = (x as usize,y as usize);
+    let (jx,jy) = ((ix+1).min(w-1),(iy+1).min(h-1));
+    let (fx,fy) = (x-ix as f32,y-iy as f32);
+    blend(blend(unpack(src[iy*w+ix]),unpack(src[iy*w+jx]),fx),
+        blend(unpack(src[jy*w+ix]),unpack(src[jy*w+jx]),fx),fy)
+}
+
+fn backdrop(theme: Theme, x: f32, y: f32) -> Color {
+    if theme.quality == Quality::Solid { return theme.palette.background; }
+    let (cool,warm,light) = match theme.mode {
+        ThemeMode::Dark => (Color(20,65,84),Color(53,34,81),Color(59,95,115)),
+        ThemeMode::Light => (Color(186,226,235),Color(217,215,240),Color(255,255,255)),
+    };
+    let glow = |cx: f32,cy: f32| (1.0-((x-cx).powi(2)+(y-cy).powi(2))*2.3).max(0.0);
+    let base = blend(theme.palette.background,cool,glow(0.08,0.12)*0.90);
+    let base = blend(base,warm,glow(0.92,0.87)*0.83);
+    // Broad curved ribbons provide a scene for the lens to bend, rather
+    // than a nearly uniform gradient on which refraction is invisible.
+    let curve = y-(0.27+0.38*x+0.16*(x-0.5).powi(2));
+    let ribbon = (1.0-curve.abs()/0.18).max(0.0);
+    let second = (1.0-(curve-0.30).abs()/0.14).max(0.0);
+    let base = blend(base,light,ribbon*ribbon*0.25);
+    blend(base,warm,second*second*0.22)
 }
 
 impl GlassFrame {
     pub fn render(client_width: u32, client_height: u32, panels: &[Panel], theme: Theme) -> Self {
         let cw = client_width.max(1);
         let ch = client_height.max(1);
-        let scale = 2_u32.max(cw.div_ceil(MAX_WIDTH)).max(ch.div_ceil(MAX_HEIGHT));
-        let width = cw.div_ceil(scale);
-        let height = ch.div_ceil(scale);
-        let (w, h) = (width as usize, height as usize);
-        let (cool, warm) = match theme.mode {
-            ThemeMode::Dark => (Color(26, 76, 91), Color(55, 39, 81)),
-            ThemeMode::Light => (Color(192, 229, 234), Color(221, 216, 240)),
-        };
-        let mut scene = Vec::with_capacity(w * h);
+        let scale = 1.5_f32.max(cw as f32/MAX_WIDTH as f32).max(ch as f32/MAX_HEIGHT as f32);
+        let width = ((cw as f32/scale).ceil() as u32).clamp(1,MAX_WIDTH);
+        let height = ((ch as f32/scale).ceil() as u32).clamp(1,MAX_HEIGHT);
+        let (w,h) = (width as usize,height as usize);
+        let (sx,sy) = (cw as f32/w as f32,ch as f32/h as f32);
+        let aa = sx.max(sy);
+        let mut scene = Vec::with_capacity(w*h);
         for y in 0..h {
             for x in 0..w {
-                let nx = x as f32 / w as f32;
-                let ny = y as f32 / h as f32;
-                let glow = |cx: f32, cy: f32| (1.0 - ((nx - cx).powi(2) + (ny - cy).powi(2)) * 2.4).max(0.0);
-                let base = blend(theme.palette.background, cool, glow(0.05, 0.1) * 0.65);
-                scene.push(pack(blend(base, warm, glow(0.9, 0.9) * 0.55)));
+                scene.push(pack(backdrop(theme,x as f32/w as f32,y as f32/h as f32)));
             }
         }
         let radius = if theme.material.blur_dp == 0 { 0 } else {
-            (u32::from(theme.material.blur_dp) / scale).clamp(1, 8) as usize
+            (f32::from(theme.material.blur_dp)/(2.0*aa)).round().clamp(1.0,12.0) as usize
         };
-        let blurred = (radius > 0).then(|| blur(&scene, w, h, radius));
+        let blurred = (radius > 0).then(|| blur(&scene,w,h,radius));
         let mut pixels = scene;
+        let high = theme.quality == Quality::High;
+        let solid = theme.quality == Quality::Solid;
+        let dark = theme.mode == ThemeMode::Dark;
+        let shadow = if dark { Color(2,7,18) } else { Color(74,97,128) };
+        let reflection = if dark { Color(210,240,255) } else { Color(255,255,255) };
         for &panel in panels {
             if panel.width <= 0 || panel.height <= 0 { continue; }
-            for y in 0..h {
-                let cy = (y as f32 + 0.5) * ch as f32 / h as f32;
-                if cy < panel.y as f32 - scale as f32 || cy > (panel.y as f32 + panel.height as f32 + scale as f32) { continue; }
-                for x in 0..w {
-                    let cx = (x as f32 + 0.5) * cw as f32 / w as f32;
-                    let distance = signed_distance(panel, cx, cy);
-                    let coverage = (0.5 - distance / scale as f32).clamp(0.0, 1.0);
-                    if coverage == 0.0 { continue; }
-                    let mut sample_x = x;
-                    if theme.material.refraction_enabled && distance > -12.0 {
-                        // Only the app's own scene is sampled; no desktop pixels.
-                        sample_x = if cx < panel.x as f32 + panel.width as f32 * 0.5 {
-                            x.saturating_add(2).min(w - 1)
-                        } else { x.saturating_sub(2) };
+            let pad = 12.0+aa;
+            let x0 = (((panel.x as f32-pad)/sx).floor() as usize).min(w);
+            let x1 = (((panel.x as f32+panel.width as f32+pad)/sx).ceil() as usize).min(w);
+            let y0 = (((panel.y as f32-pad)/sy).floor() as usize).min(h);
+            let y1 = (((panel.y as f32+panel.height as f32+pad)/sy).ceil() as usize).min(h);
+            for y in y0..y1 {
+                let cy = (y as f32+0.5)*sy;
+                for x in x0..x1 {
+                    let cx = (x as f32+0.5)*sx;
+                    let (distance,nx,ny) = lens_edge(panel,cx,cy);
+                    let index = y*w+x;
+                    let mut behind = unpack(pixels[index]);
+                    // Narrow soft exterior shadow separates the glass from the scene.
+                    if !solid && distance > 0.0 && distance < 10.0 {
+                        let drop = 1.0-distance/10.0;
+                        behind = blend(behind,shadow,drop*drop*(0.14+ny.max(0.0)*0.13));
+                        pixels[index] = pack(behind);
                     }
-                    let index = y * w + x;
-                    let surface_source = blurred.as_ref().map_or(pixels[index], |b| b[y * w + sample_x]);
-                    let base = blend(unpack(surface_source), theme.palette.solid_surface, theme.material.surface_opacity);
-                    let edge = (1.0 - distance.abs() / (scale as f32 * 1.3)).clamp(0.0, 1.0);
-                    let top = (1.0 - (cy - panel.y as f32) / panel.height as f32).clamp(0.0, 1.0);
-                    let lit = blend(base, theme.palette.border, edge * 0.7);
-                    let lit = blend(lit, Color(255,255,255), top * theme.material.highlight_opacity * 0.45);
-                    pixels[index] = pack(blend(unpack(pixels[index]), lit, coverage));
+                    let coverage = (0.5-distance/aa).clamp(0.0,1.0);
+                    if coverage == 0.0 { continue; }
+                    let depth = (-distance).max(0.0);
+                    let glass = if solid {
+                        blend(theme.palette.solid_surface,theme.palette.border,
+                            (1.0-depth/aa.max(1.0)).max(0.0)*0.55)
+                    } else {
+                        let lens_width = if high { 18.0 } else { 12.0 };
+                        let rim = (1.0-depth/lens_width).clamp(0.0,1.0);
+                        let displacement = if theme.material.refraction_enabled {
+                            rim*rim*if high { 20.0 } else { 10.0 }
+                        } else { 0.0 };
+                        let source = blurred.as_ref().map_or(behind,|b| sample(b,w,h,
+                            x as f32-nx*displacement/sx,y as f32-ny*displacement/sy));
+                        let tint = blend(source,theme.palette.solid_surface,theme.material.surface_opacity);
+                        // A narrow bright Fresnel rim and a second inner lip,
+                        // biased toward the upper-left light source.
+                        let facing = (-nx*0.48-ny*0.88).clamp(-1.0,1.0);
+                        let outer = (1.0-depth/(aa*1.35).max(2.2)).max(0.0);
+                        let lip = (1.0-(depth-4.2).abs()/3.0).max(0.0);
+                        let top = (1.0-(cy-panel.y as f32)/panel.height as f32).clamp(0.0,1.0);
+                        let shaded = blend(tint,shadow,rim*0.15*(1.0-facing.max(0.0)));
+                        let sheen = blend(shaded,reflection,top.powi(3)*theme.material.highlight_opacity*0.10);
+                        let sheen = blend(sheen,reflection,outer*theme.material.highlight_opacity*(0.55+facing.max(0.0)*0.75));
+                        blend(sheen,reflection,lip*theme.material.highlight_opacity*(0.12+facing.max(0.0)*0.20))
+                    };
+                    pixels[index] = pack(blend(behind,glass,coverage));
                 }
             }
         }
-        Self { width, height, pixels }
+        Self {width,height,pixels}
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Motion, Quality};
-    fn theme(quality: Quality) -> Theme { Theme::new(ThemeMode::Dark, quality, Motion::Reduced) }
+    use crate::Motion;
+    fn theme(q: Quality) -> Theme { Theme::new(ThemeMode::Dark,q,Motion::Reduced) }
     #[test]
     fn memory_is_bounded_even_for_large_windows() {
-        let f = GlassFrame::render(7680, 4320, &[], theme(Quality::Solid));
+        let f = GlassFrame::render(7680,4320,&[],theme(Quality::Solid));
         assert!(f.width <= MAX_WIDTH && f.height <= MAX_HEIGHT);
-        assert!(f.pixels.len() * 4 <= 480 * 270 * 4);
+        assert!(f.pixels.len()*4 <= MAX_WIDTH as usize*MAX_HEIGHT as usize*4);
     }
     #[test]
     fn panels_change_scene_and_quality_has_effect() {
-        let panels = [Panel { x: 8, y: 8, width: 140, height: 100, radius: 16 }];
-        let none = GlassFrame::render(160, 120, &[], theme(Quality::Balanced));
-        let solid = GlassFrame::render(160, 120, &panels, theme(Quality::Solid));
-        let glass = GlassFrame::render(160, 120, &panels, theme(Quality::Balanced));
-        assert_ne!(none.pixels, glass.pixels);
-        assert_ne!(solid.pixels, glass.pixels);
-        assert_eq!(glass.pixels, GlassFrame::render(160, 120, &panels, theme(Quality::Balanced)).pixels);
+        let panels = [Panel{x:8,y:8,width:140,height:100,radius:16}];
+        let none = GlassFrame::render(160,120,&[],theme(Quality::Balanced));
+        let solid = GlassFrame::render(160,120,&panels,theme(Quality::Solid));
+        let glass = GlassFrame::render(160,120,&panels,theme(Quality::Balanced));
+        let high = GlassFrame::render(160,120,&panels,theme(Quality::High));
+        assert_ne!(none.pixels,glass.pixels);
+        assert_ne!(solid.pixels,glass.pixels);
+        assert_ne!(high.pixels,glass.pixels);
+        assert_eq!(glass.pixels,GlassFrame::render(160,120,&panels,theme(Quality::Balanced)).pixels);
+    }
+    #[test]
+    fn lens_normals_cover_all_edges() {
+        let p = Panel{x:0,y:0,width:100,height:100,radius:20};
+        assert_eq!(lens_edge(p,5.0,50.0),(-5.0,-1.0,0.0));
+        assert_eq!(lens_edge(p,95.0,50.0),(-5.0,1.0,0.0));
+        assert_eq!(lens_edge(p,50.0,5.0),(-5.0,0.0,-1.0));
+        assert_eq!(lens_edge(p,50.0,95.0),(-5.0,0.0,1.0));
+        let (_,nx,ny)=lens_edge(p,5.0,5.0);
+        assert!(nx < -0.5 && ny < -0.5);
+    }
+    #[test]
+    fn blur_preserves_constant_field_and_clamps_edges() {
+        assert_eq!(blur(&[0x123456;12],4,3,7),vec![0x123456;12]);
+        assert_eq!(blur(&[0x000000,0xffffff],2,1,1),vec![0x555555,0xaaaaaa]);
+    }
+    #[test]
+    fn panel_interiors_keep_secondary_text_readable() {
+        let p = Panel{x:12,y:12,width:240,height:160,radius:18};
+        for mode in [ThemeMode::Dark,ThemeMode::Light] {
+            for quality in [Quality::Balanced,Quality::High] {
+                let t=Theme::new(mode,quality,Motion::Reduced);
+                let f=GlassFrame::render(264,184,&[p],t);
+                for y in 0..f.height {
+                    for x in 0..f.width {
+                        let cx=(x as f32+0.5)*264.0/f.width as f32;
+                        let cy=(y as f32+0.5)*184.0/f.height as f32;
+                        if lens_edge(p,cx,cy).0 < -14.0 {
+                            let bg=unpack(f.pixels[(y*f.width+x) as usize]);
+                            assert!(t.palette.secondary_text.contrast_ratio(bg)>=4.5,
+                                "{mode:?} {quality:?}: {bg:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn degenerate_geometry_is_safe() {
-        let f = GlassFrame::render(0, 0, &[Panel { x: 0, y: 0, width: 0, height: -10, radius: 8 }], theme(Quality::High));
-        assert_eq!(f.pixels.len(), 1);
+        let f=GlassFrame::render(0,0,&[Panel{x:0,y:0,width:0,height:-10,radius:8}],theme(Quality::High));
+        assert_eq!(f.pixels.len(),1);
     }
 }
