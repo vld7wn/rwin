@@ -227,7 +227,7 @@ impl State {
     }
     fn toggle_blur(&mut self,hwnd:Handle) {
         self.cancel_benchmark("изменён графический режим");
-        self.prefer_blur=!self.prefer_blur;
+        self.prefer_blur = !self.prefer_blur;
         self.configure_glass(hwnd);
     }
     fn choose_tab(&mut self,tab:Tab) {
@@ -878,7 +878,12 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
         }
         WM_TIMER if wp==TIMER => { with_state(|s| { if s.timer_running { s.refresh(); s.benchmark_tick(); s.invalidate(hwnd); } }); 0 }
         WM_CLEAR_PAINT=>{
-            with_state(|s|{s.clear_pending.set(false);/* SAFETY: live HWND on owning UI thread. */ if s.clear && unsafe{IsIconic(hwnd)==0} {s.paint_now(hwnd);}});
+            with_state(|s| {
+                s.clear_pending.set(false);
+                // SAFETY: live HWND on owning UI thread.
+                let visible=unsafe {IsIconic(hwnd)==0};
+                if s.clear && visible {s.paint_now(hwnd);}
+            });
             0
         }
         WM_PAINT => {
