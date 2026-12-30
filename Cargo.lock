@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "rwin-core"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "rwin-diagnostics"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rwin-core",
  "rwin-integration",
@@ -18,21 +18,21 @@ dependencies = [
 
 [[package]]
 name = "rwin-integration"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rwin-core",
 ]
 
 [[package]]
 name = "rwin-platform"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rwin-core",
 ]
 
 [[package]]
 name = "rwin-taskmgr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rwin-platform",
  "rwin-ui",
@@ -40,4 +40,4 @@ dependencies = [
 
 [[package]]
 name = "rwin-ui"
-version = "0.2.0"
+version = "0.3.0"

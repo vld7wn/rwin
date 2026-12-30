@@ -1,5 +1,6 @@
-//! Native documented Windows APIs. All handles are query-only and closed on drop.
-use super::{Memory, RawProcess, RawSample, SystemTicks};
+//! Native documented Windows APIs. Polling is query-only; explicit termination
+//! has its own validated handle and never requests privilege elevation.
+use super::{Memory, ProcessKey, RawProcess, RawSample, SystemTicks, process_action_allowed};
 use std::ffi::c_void;
 use std::mem::size_of;
 
@@ -7,6 +8,8 @@ type Handle = *mut c_void;
 const INVALID_HANDLE_VALUE: Handle = -1_isize as Handle;
 const TH32CS_SNAPPROCESS: u32 = 0x2;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+const PROCESS_TERMINATE: u32 = 1;
+const TOKEN_QUERY: u32 = 8;
 const ERROR_NO_MORE_FILES: u32 = 18;
 
 #[repr(C)]
@@ -42,6 +45,12 @@ unsafe extern "system" {
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
     fn CloseHandle(handle: Handle) -> i32;
     fn GetLastError() -> u32;
+    fn GetCurrentProcess() -> Handle;
+    fn GetWindowsDirectoryW(buffer: *mut u16, size: u32) -> u32;
+    fn ProcessIdToSessionId(pid: u32, session: *mut u32) -> i32;
+    fn QueryFullProcessImageNameW(process: Handle, flags: u32, path: *mut u16, size: *mut u32) -> i32;
+    fn IsProcessCritical(process: Handle, critical: *mut i32) -> i32;
+    fn TerminateProcess(process: Handle, code: u32) -> i32;
     fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
     fn GetActiveProcessorCount(group: u16) -> u32;
     fn GetProcessTimes(process: Handle, creation: *mut FileTime, exit: *mut FileTime,
@@ -50,10 +59,17 @@ unsafe extern "system" {
     fn K32GetProcessMemoryInfo(process: Handle, counters: *mut ProcessMemory, size: u32) -> i32;
 }
 
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
+    fn GetTokenInformation(token: Handle, class: u32, info: *mut c_void, size: u32, needed: *mut u32) -> i32;
+    fn EqualSid(a: *const c_void, b: *const c_void) -> i32;
+}
+
 struct OwnedHandle(Handle);
 impl OwnedHandle {
     fn new(handle: Handle) -> Option<Self> {
-        (!handle.is_null() && handle != INVALID_HANDLE_VALUE).then_some(Self(handle))
+        if !handle.is_null() && handle != INVALID_HANDLE_VALUE { Some(Self(handle)) } else { None }
     }
 }
 impl Drop for OwnedHandle {
@@ -128,3 +144,155 @@ const _: () = {
     assert!(size_of::<MemoryStatus>() == 64);
     assert!(size_of::<ProcessMemory>() == 72);
 };
+
+fn session_id(pid: u32) -> Option<u32> {
+    let mut session = 0;
+    // SAFETY: the session output is valid and the PID is a numeric identifier.
+    let ok = unsafe { ProcessIdToSessionId(pid, &mut session) != 0 };
+    ok.then_some(session)
+}
+fn token_for(process: Handle) -> Option<OwnedHandle> {
+    let mut token = std::ptr::null_mut();
+    // SAFETY: valid process handle/pseudohandle, writable handle output.
+    let ok = unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) != 0 };
+    if ok { OwnedHandle::new(token) } else { None }
+}
+fn same_user(process: Handle) -> bool {
+    // SAFETY: GetCurrentProcess gives a valid non-owning pseudohandle.
+    let Some(own) = token_for(unsafe { GetCurrentProcess() }) else { return false; };
+    let Some(target) = token_for(process) else { return false; };
+    // Aligned stack buffers for TOKEN_USER and its SID, valid until EqualSid returns.
+    let (mut a, mut b) = ([0_usize; 128], [0_usize; 128]);
+    let (mut needed_a, mut needed_b) = (0_u32, 0_u32);
+    let bytes = size_of::<[usize; 128]>() as u32;
+    // SAFETY: token handles are valid, buffers are aligned and appropriately sized.
+    // On success TOKEN_USER contains a SID pointer into the buffer.
+    unsafe {
+        GetTokenInformation(own.0, 1, a.as_mut_ptr().cast(), bytes, &mut needed_a) != 0
+            && GetTokenInformation(target.0, 1, b.as_mut_ptr().cast(), bytes, &mut needed_b) != 0
+            && a[0] != 0 && b[0] != 0
+            && EqualSid(a[0] as *const c_void, b[0] as *const c_void) != 0
+    }
+}
+fn image_path(process: Handle) -> Option<String> {
+    let mut buffer = [0_u16; 2048];
+    let mut size = buffer.len() as u32;
+    // SAFETY: valid process handle, writable UTF-16 buffer and capacity.
+    let ok = unsafe { QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size) != 0 };
+    if !ok || size == 0 || size as usize >= buffer.len() { return None; }
+    String::from_utf16(&buffer[..size as usize]).ok()
+}
+fn windows_dir() -> Option<String> {
+    let mut buffer = [0_u16; 1024];
+    // SAFETY: initialized writable UTF-16 buffer with declared capacity.
+    let n = unsafe { GetWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if n == 0 || n >= buffer.len() { return None; }
+    String::from_utf16(&buffer[..n]).ok()
+}
+fn ordinary_image(path: &str, windows: &str) -> bool {
+    let norm = |s: &str| s.replace('/', "\\").to_lowercase();
+    let path = norm(path);
+    let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
+    let windows = norm(windows);
+    let root = windows.trim_end_matches('\\');
+    // Reject non-drive paths and all images under the Windows directory.
+    path.as_bytes().get(1..3) == Some(b":\\") &&
+        !path.eq(root) && !path.starts_with(&format!("{root}\\"))
+}
+
+pub(super) fn terminate_selected(key: ProcessKey, expected_name: &str) -> Result<(), String> {
+    let own_pid = std::process::id();
+    if !process_action_allowed(key, expected_name, own_pid) { return Err("Process protected".into()); }
+    let own_session = session_id(own_pid).filter(|s| *s != 0).ok_or("Session unavailable")?;
+    if session_id(key.pid) != Some(own_session) { return Err("Different or unknown session".into()); }
+    // SAFETY: one explicitly selected PID; exact query + termination rights, no inheritance.
+    // No action occurs until all checks on this same handle succeed.
+    let handle = OwnedHandle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, 0, key.pid) })
+        .ok_or("Access denied or process disappeared")?;
+    let (mut creation, mut exit, mut kernel, mut user) =
+        (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
+    let mut critical = 1;
+    // SAFETY: same held process handle and writable outputs.
+    let valid = unsafe {
+        GetProcessTimes(handle.0, &mut creation, &mut exit, &mut kernel, &mut user) != 0
+            && creation.ticks() == key.creation
+            && IsProcessCritical(handle.0, &mut critical) != 0 && critical == 0
+    };
+    if !valid || session_id(key.pid) != Some(own_session) || !same_user(handle.0) {
+        return Err("Process identity, owner, session or critical status could not be verified".into());
+    }
+    let path = image_path(handle.0).ok_or("Image path unavailable")?;
+    let name = path.rsplit(['\\', '/']).next().ok_or("Image name unavailable")?;
+    let windows = windows_dir().ok_or("Windows directory unavailable")?;
+    if !name.eq_ignore_ascii_case(expected_name)
+        || !process_action_allowed(key, name, own_pid) || !ordinary_image(&path, &windows) {
+        return Err("System image or different process".into());
+    }
+    // SAFETY: exact process object is held open; identity, user, session, path
+    // and noncritical status were checked; caller explicitly confirmed this action.
+    if unsafe { TerminateProcess(handle.0, 1) } == 0 {
+        return Err("Termination refused by Windows".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Child, Command};
+    use std::time::Duration;
+
+    #[test]
+    fn windows_directory_and_non_drive_images_are_refused() {
+        assert!(!ordinary_image(r"C:\Windows\System32\notepad.exe", r"C:\Windows"));
+        assert!(!ordinary_image(r"\\?\C:\WINDOWS\System32\notepad.exe", r"C:\Windows"));
+        assert!(!ordinary_image(r"\\server\share\app.exe", r"C:\Windows"));
+        assert!(ordinary_image(r"C:\Users\Tester\app.exe", r"C:\Windows"));
+        assert!(ordinary_image(r"C:\WindowsApps\app.exe", r"C:\Windows"));
+    }
+
+    #[test]
+    fn control_child_waits() {
+        if std::env::var_os("RWIN_CONTROL_SMOKE_CHILD").is_some() {
+            std::thread::sleep(Duration::from_secs(15));
+        }
+    }
+
+    struct ChildGuard(Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn process_control_only_tests_its_own_child() {
+        let own=std::process::id();
+        assert!(terminate_selected(ProcessKey {pid:own,creation:1}, "anything.exe").is_err());
+        let child=Command::new(std::env::current_exe().expect("test exe"))
+            .args(["--exact","monitor::windows::tests::control_child_waits"])
+            .env("RWIN_CONTROL_SMOKE_CHILD","1")
+            .spawn().expect("launch disposable test child");
+        let mut child=ChildGuard(child);
+        let id=child.0.id();
+        let process=(0..20).find_map(|_|{
+            let result=collect().ok()?.processes.into_iter().find(|r|r.pid==id && r.identity_and_ticks.is_some());
+            if result.is_none(){std::thread::sleep(Duration::from_millis(50));}
+            result
+        }).expect("observe the test child");
+        let (creation,_)=process.identity_and_ticks.expect("child identity");
+        let key=ProcessKey{pid:id,creation};
+        assert!(terminate_selected(ProcessKey {creation:creation.wrapping_add(1),..key},&process.name).is_err());
+        assert!(child.0.try_wait().expect("child status").is_none());
+        let result=terminate_selected(key,&process.name);
+        if session_id(own).is_some_and(|s|s!=0) {
+            result.expect("allowed child termination");
+            assert!(!child.0.wait().expect("child exit").success());
+        } else {
+            // Hosted service runners may have session 0; production must refuse.
+            assert!(result.is_err());
+            assert!(child.0.try_wait().expect("child status").is_none());
+        }
+    }
+}

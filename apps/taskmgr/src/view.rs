@@ -1,5 +1,5 @@
 //! Testable filtering, ordering, and scrolling independent of Win32.
-use rwin_platform::monitor::ProcessRow;
+use rwin_platform::monitor::{ProcessKey, ProcessRow};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sort { Name, Pid, Cpu, Memory, Threads }
@@ -10,10 +10,11 @@ pub struct View {
     pub query: String,
     pub offset: usize,
     pub indices: Vec<usize>,
+    pub selected: Option<ProcessKey>,
 }
 impl Default for View {
     fn default() -> Self {
-        Self { sort: Sort::Memory, descending: true, query: String::new(), offset: 0, indices: Vec::new() }
+        Self { sort: Sort::Memory, descending: true, query: String::new(), offset: 0, indices: Vec::new(), selected: None }
     }
 }
 impl View {
@@ -43,7 +44,20 @@ impl View {
             let order = if directional && self.descending { order.reverse() } else { order };
             order.then_with(|| a.pid.cmp(&b.pid))
         });
+        if let Some(key) = self.selected {
+            if !self.indices.iter().any(|&i| rows[i].key == Some(key)) {
+                self.selected = None;
+            }
+        }
         self.clamp(visible);
+    }
+    pub fn select_line(&mut self, line: usize, rows: &[ProcessRow]) {
+        self.selected = self.indices.get(self.offset.saturating_add(line))
+            .and_then(|&i| rows.get(i)).and_then(|row| row.key);
+    }
+    pub fn selected_row<'a>(&self, rows: &'a [ProcessRow]) -> Option<&'a ProcessRow> {
+        let key = self.selected?;
+        rows.iter().find(|row| row.key == Some(key))
     }
     pub fn clamp(&mut self, visible: usize) {
         self.offset = self.offset.min(self.indices.len().saturating_sub(visible.max(1)));
@@ -62,11 +76,47 @@ fn optional_cmp<T>(a: Option<T>, b: Option<T>, cmp: impl Fn(&T, &T) -> std::cmp:
         (None, None) => (Ordering::Equal, false),
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Caption { Minimize, Maximize, Close }
+pub const CAPTION_HEIGHT: i32 = 39;
+pub const CAPTION_BUTTON_WIDTH: i32 = 43;
+pub fn caption_button(width: i32, x: i32, y: i32) -> Option<Caption> {
+    if !(0..CAPTION_HEIGHT).contains(&y) || !(0..width).contains(&x) { return None; }
+    match (width - 1 - x) / CAPTION_BUTTON_WIDTH {
+        0 => Some(Caption::Close),
+        1 => Some(Caption::Maximize),
+        2 => Some(Caption::Minimize),
+        _ => None,
+    }
+}
+
+/// Win32 hit codes: client=1, caption=2, sizing edges/corners=10..17.
+pub fn frame_hit(width: i32, height: i32, x: i32, y: i32, maximized: bool) -> isize {
+    if !maximized {
+        let (left,right,top,bottom) = (x < 7, x >= width-7, y < 7, y >= height-7);
+        match (left,right,top,bottom) {
+            (true,_,true,_) => return 13,
+            (_,true,true,_) => return 14,
+            (true,_,_,true) => return 16,
+            (_,true,_,true) => return 17,
+            (true,_,_,_) => return 10,
+            (_,true,_,_) => return 11,
+            (_,_,true,_) => return 12,
+            (_,_,_,true) => return 15,
+            _ => {}
+        }
+    }
+    if (0..CAPTION_HEIGHT).contains(&y) && caption_button(width,x,y).is_none() {
+        2
+    } else { 1 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn row(pid: u32, cpu: Option<f64>) -> ProcessRow {
-        ProcessRow { pid, name: format!("app{pid}"), threads: pid, cpu, working_set: cpu.map(|v| v as u64) }
+        ProcessRow { pid, name: format!("app{pid}"), threads: pid, cpu, working_set: cpu.map(|v| v as u64), key: Some(ProcessKey { pid, creation: 5 }) }
     }
     #[test]
     fn unavailable_metrics_last_and_filter_clamps_offset() {
@@ -84,6 +134,30 @@ mod tests {
         v.rebuild(&data, 1);
         assert_eq!(v.indices, [1]);
         assert_eq!(v.offset, 0);
+    }
+    #[test]
+    fn selection_is_identity_based_and_clears_on_pid_reuse() {
+        let mut data = [row(1, Some(2.0)), row(2, Some(10.0))];
+        let mut v = View::default();
+        v.rebuild(&data, 2);
+        v.select_line(0, &data);
+        assert_eq!(v.selected_row(&data).map(|p| p.pid), Some(2));
+        v.choose_sort(Sort::Pid);
+        v.rebuild(&data, 2);
+        assert_eq!(v.selected_row(&data).map(|p| p.pid), Some(2));
+        data[1].key = Some(ProcessKey { pid: 2, creation: 6 });
+        v.rebuild(&data, 2);
+        assert_eq!(v.selected, None);
+    }
+    #[test]
+    fn caption_controls_and_resize_regions_do_not_overlap() {
+        assert_eq!(frame_hit(900,600,0,0,false),13);
+        assert_eq!(frame_hit(900,600,899,599,false),17);
+        assert_eq!(frame_hit(900,600,300,20,false),2);
+        assert_eq!(frame_hit(900,600,880,20,false),1);
+        assert_eq!(caption_button(900,880,20),Some(Caption::Close));
+        assert_eq!(caption_button(900,790,20),Some(Caption::Minimize));
+        assert_eq!(frame_hit(900,600,0,0,true),2);
     }
     #[test]
     fn sorts_other_columns() {

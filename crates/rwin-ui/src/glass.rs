@@ -73,7 +73,7 @@ impl GlassFrame {
     pub fn render(client_width: u32, client_height: u32, panels: &[Panel], theme: Theme) -> Self {
         let cw = client_width.max(1);
         let ch = client_height.max(1);
-        let scale = 4_u32.max(cw.div_ceil(MAX_WIDTH)).max(ch.div_ceil(MAX_HEIGHT));
+        let scale = 2_u32.max(cw.div_ceil(MAX_WIDTH)).max(ch.div_ceil(MAX_HEIGHT));
         let width = cw.div_ceil(scale);
         let height = ch.div_ceil(scale);
         let (w, h) = (width as usize, height as usize);

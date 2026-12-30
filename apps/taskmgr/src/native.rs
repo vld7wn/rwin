@@ -4,10 +4,11 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
-use rwin_platform::monitor::{Sampler, Snapshot};
+use rwin_platform::monitor::{Sampler, Snapshot, process_action_allowed, terminate_selected};
 use rwin_ui::{Color, Motion, Quality, Theme, ThemeMode};
 use rwin_ui::glass::{GlassFrame, Panel};
-use crate::view::{Sort, View};
+use rwin_ui::history::{HISTORY_LEN, History};
+use crate::view::{Caption, CAPTION_HEIGHT, CAPTION_BUTTON_WIDTH, Sort, View, caption_button, frame_hit};
 
 type Handle = *mut c_void;
 type Wparam = usize;
@@ -35,6 +36,8 @@ struct WindowClass {
 struct Paint { dc: Handle, erase: i32, rect: Rect, restore: i32, update: i32, reserved: [u8; 32] }
 #[repr(C)]
 struct MinMaxInfo { reserved: Point, max_size: Point, max_position: Point, min_track: Point, max_track: Point }
+#[repr(C)]
+struct MonitorInfo { size: u32, monitor: Rect, work: Rect, flags: u32 }
 #[repr(C)]
 struct BitmapHeader {
     size: u32, width: i32, height: i32, planes: u16, bit_count: u16,
@@ -69,6 +72,14 @@ unsafe extern "system" {
     fn KillTimer(hwnd: Handle, id: usize) -> i32;
     fn DrawTextW(dc: Handle, text: *const u16, count: i32, rect: *mut Rect, format: u32) -> i32;
     fn FillRect(dc: Handle, rect: *const Rect, brush: Handle) -> i32;
+    fn ScreenToClient(hwnd: Handle, point: *mut Point) -> i32;
+    fn IsZoomed(hwnd: Handle) -> i32;
+    fn MonitorFromWindow(hwnd: Handle, flags: u32) -> Handle;
+    fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> i32;
+    fn SetWindowPos(hwnd: Handle, after: Handle, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
+    fn SetCapture(hwnd: Handle) -> Handle;
+    fn ReleaseCapture() -> i32;
+    fn MessageBoxW(hwnd: Handle, text: *const u16, title: *const u16, flags: u32) -> i32;
 }
 #[link(name = "gdi32")]
 unsafe extern "system" {
@@ -82,6 +93,9 @@ unsafe extern "system" {
     fn SetBkMode(dc: Handle, mode: i32) -> i32;
     fn SetDCBrushColor(dc: Handle, color: u32) -> u32;
     fn SetStretchBltMode(dc: Handle, mode: i32) -> i32;
+    fn SetBrushOrgEx(dc: Handle, x: i32, y: i32, previous: *mut Point) -> i32;
+    fn SetDCPenColor(dc: Handle, color: u32) -> u32;
+    fn Polyline(dc: Handle, points: *const Point, count: i32) -> i32;
     fn StretchDIBits(dc: Handle, x: i32, y: i32, dw: i32, dh: i32,
         sx: i32, sy: i32, sw: i32, sh: i32, bits: *const c_void,
         info: *const BitmapInfo, usage: u32, rop: u32) -> i32;
@@ -89,8 +103,9 @@ unsafe extern "system" {
 
 const TIMER: usize = 1;
 const ROW_HEIGHT: i32 = 29;
-const HEADER_Y: i32 = 225;
-const ROWS_Y: i32 = 255;
+const TABLE_Y: i32 = 214;
+const HEADER_Y: i32 = 258;
+const ROWS_Y: i32 = 288;
 const FOOTER: i32 = 28;
 const MARGIN: i32 = 16;
 const WM_CREATE: u32 = 0x0001;
@@ -100,6 +115,12 @@ const WM_PAINT: u32 = 0x000f;
 const WM_CLOSE: u32 = 0x0010;
 const WM_ERASEBKGND: u32 = 0x0014;
 const WM_GETMINMAXINFO: u32 = 0x0024;
+const WM_NCCALCSIZE: u32 = 0x0083;
+const WM_NCHITTEST: u32 = 0x0084;
+const WM_ENTERSIZEMOVE: u32 = 0x0231;
+const WM_EXITSIZEMOVE: u32 = 0x0232;
+const WM_CAPTURECHANGED: u32 = 0x0215;
+const WM_LBUTTONUP: u32 = 0x0202;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_CHAR: u32 = 0x0102;
 const WM_TIMER: u32 = 0x0113;
@@ -130,6 +151,9 @@ impl Fonts {
     fn new() -> Self { Self { normal: Font::new(15, 400), bold: Font::new(15, 600), large: Font::new(27, 600) } }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action { Caption(Caption), Terminate }
+
 struct State {
     sampler: Sampler,
     snapshot: Snapshot,
@@ -144,13 +168,22 @@ struct State {
     error: Option<String>,
     pending_surrogate: Option<u16>,
     wheel_remainder: i32,
+    cpu_history: History,
+    memory_history: History,
+    resizing: bool,
+    maximized: bool,
+    pressed: Option<Action>,
+    action_status: Option<String>,
+    confirming: bool,
 }
 impl State {
     fn new() -> Self {
         Self { sampler: Sampler::default(), snapshot: Snapshot::default(), view: View::default(),
             theme: Theme::new(ThemeMode::Dark, Quality::Balanced, Motion::Reduced), frame: None,
             fonts: Fonts::new(), timer_running: false, eco: false, width: 900, height: 640,
-            error: None, pending_surrogate: None, wheel_remainder: 0 }
+            error: None, pending_surrogate: None, wheel_remainder: 0,
+            cpu_history: History::default(), memory_history: History::default(),
+            resizing: false, maximized: false, pressed: None, action_status: None, confirming: false }
     }
     fn visible(&self) -> usize { ((self.height - FOOTER - ROWS_Y).max(0) / ROW_HEIGHT) as usize }
     fn refresh_view(&mut self) {
@@ -159,8 +192,18 @@ impl State {
     }
     fn refresh(&mut self) {
         match self.sampler.sample() {
-            Ok(data) => { self.snapshot = data; self.error = None; }
-            Err(err) => { self.sampler.reset(); self.error = Some(err); }
+            Ok(data) => {
+                self.cpu_history.push(data.cpu);
+                self.memory_history.push(data.memory.and_then(|m| m.percent()));
+                self.snapshot = data;
+                self.error = None;
+            }
+            Err(err) => {
+                self.sampler.reset();
+                self.cpu_history.push(None);
+                self.memory_history.push(None);
+                self.error = Some(err);
+            }
         }
         self.refresh_view();
     }
@@ -185,6 +228,8 @@ impl State {
         let was_running = self.timer_running;
         self.stop_timer(hwnd);
         self.eco = !self.eco;
+        self.cpu_history.clear();
+        self.memory_history.clear();
         if was_running { self.start_timer(hwnd); }
     }
     fn toggle_theme(&mut self) {
@@ -201,9 +246,9 @@ impl State {
     }
     fn panels(&self) -> [Panel; 4] {
         let card_w = (self.width - MARGIN * 4) / 3;
-        let card = |i| Panel { x: MARGIN + (card_w + MARGIN) * i, y: 65, width: card_w, height: 101, radius: 16 };
-        [card(0), card(1), card(2), Panel { x: MARGIN, y: 179, width: self.width - MARGIN * 2,
-            height: (self.height - 179 - FOOTER).max(0), radius: 16 }]
+        let card = |i| Panel { x: MARGIN + (card_w + MARGIN) * i, y: 78, width: card_w, height: 124, radius: 16 };
+        [card(0), card(1), card(2), Panel { x: MARGIN, y: TABLE_Y, width: self.width - MARGIN * 2,
+            height: (self.height - TABLE_Y - FOOTER).max(0), radius: 16 }]
     }
     fn columns(&self) -> [i32; 6] {
         let left = MARGIN + 12;
@@ -235,8 +280,19 @@ impl State {
         self.view.offset = 0;
         self.refresh_view();
     }
+    fn can_terminate(&self) -> bool {
+        self.error.is_none() && !self.confirming && self.view.selected_row(&self.snapshot.processes)
+            .and_then(|row| row.key.map(|key| process_action_allowed(key, &row.name, std::process::id())))
+            .unwrap_or(false)
+    }
+    fn hit_action(&self, x: i32, y: i32) -> Option<Action> {
+        if let Some(button) = caption_button(self.width,x,y) { return Some(Action::Caption(button)); }
+        if (self.width-168..self.width-28).contains(&x) && (TABLE_Y+7..HEADER_Y-4).contains(&y)
+            && self.can_terminate() { return Some(Action::Terminate); }
+        None
+    }
     fn click(&mut self, hwnd: Handle, x: i32, y: i32) {
-        if (12..=55).contains(&y) {
+        if (CAPTION_HEIGHT..74).contains(&y) {
             let right = self.width - MARGIN;
             if x >= right - 90 { self.toggle_eco(hwnd); }
             else if x >= right - 184 { self.toggle_material(); }
@@ -246,13 +302,16 @@ impl State {
             for (i, sort) in [Sort::Name, Sort::Pid, Sort::Cpu, Sort::Memory, Sort::Threads].into_iter().enumerate() {
                 if (columns[i]..columns[i+1]).contains(&x) { self.view.choose_sort(sort); self.refresh_view(); break; }
             }
+        } else if (ROWS_Y..self.height-FOOTER).contains(&y) && (MARGIN..self.width-MARGIN).contains(&x) {
+            self.view.select_line(((y-ROWS_Y)/ROW_HEIGHT) as usize,&self.snapshot.processes);
+            self.action_status = None;
         }
     }
     fn paint(&mut self, dc: Handle, w: i32, h: i32) {
         if w <= 0 || h <= 0 { return; }
         if self.width != w || self.height != h { self.width = w; self.height = h; self.refresh_view(); }
         let panels = self.panels();
-        if self.frame.as_ref().is_none_or(|(a,b,_)| *a != w || *b != h) {
+        if self.frame.is_none() || (!self.resizing && self.frame.as_ref().is_some_and(|(a,b,_)| *a != w || *b != h)) {
             self.frame = Some((w,h,GlassFrame::render(w as u32,h as u32,&panels,self.theme)));
         }
         let palette = self.theme.palette;
@@ -261,9 +320,12 @@ impl State {
                 width: frame.width as i32, height: -(frame.height as i32), planes: 1, bit_count: 32, compression: 0,
                 size_image: 0, xppm: 0, yppm: 0, colors_used: 0, colors_important: 0 }, colors: [0] };
             // SAFETY: DC is valid inside BeginPaint; top-down 32-bit DIB has exactly width*height pixels.
-            // COLORONCOLOR avoids extra full-size image buffers.
+            // HALFTONE smooths edges without allocating a permanent full-size image.
+            // Solid/Eco and an active resize use the cheaper stretch mode.
             unsafe {
-                SetStretchBltMode(dc, 3);
+                let smooth = !self.eco && !self.resizing && self.theme.quality != Quality::Solid;
+                SetStretchBltMode(dc, if smooth {4} else {3});
+                if smooth { SetBrushOrgEx(dc,0,0,null_mut()); }
                 StretchDIBits(dc, 0, 0, w, h, 0, 0, frame.width as i32, frame.height as i32,
                     frame.pixels.as_ptr().cast(), &info, 0, 0x00cc0020);
             }
@@ -271,31 +333,43 @@ impl State {
         let large = &self.fonts.large;
         let normal = &self.fonts.normal;
         let bold = &self.fonts.bold;
-        text(dc, Rect::new(22, 7, w-290, 58), "RWin  /  Диспетчер процессов", large, palette.text, false);
+        text(dc,Rect::new(22,5,w-140,CAPTION_HEIGHT),"RWin  /  Диспетчер задач",bold,palette.text,false);
+        for (i, (button, glyph)) in [(Caption::Close,"×"),(Caption::Maximize,if self.maximized {"❐"} else {"□"}),(Caption::Minimize,"−")].into_iter().enumerate() {
+            let x = w - (i as i32+1)*CAPTION_BUTTON_WIDTH;
+            if self.pressed == Some(Action::Caption(button)) {
+                fill(dc, Rect::new(x+3,4,x+CAPTION_BUTTON_WIDTH-3,CAPTION_HEIGHT-3),palette.border);
+            }
+            text_center(dc,Rect::new(x,3,x+CAPTION_BUTTON_WIDTH,CAPTION_HEIGHT),glyph,large,palette.text);
+        }
         let right = w-MARGIN;
-        text(dc,Rect::new(right-270,12,right-184,55),"Тема F2",normal,palette.secondary_text,true);
+        text(dc, Rect::new(22,CAPTION_HEIGHT,w-290,74), "Процессы", large, palette.text, false);
+        text(dc,Rect::new(right-270,CAPTION_HEIGHT,right-184,74),"Тема F2",normal,palette.secondary_text,true);
         let material = match self.theme.quality { Quality::Solid => "Solid F3", Quality::Balanced => "Glass F3", Quality::High => "High F3" };
-        text(dc,Rect::new(right-184,12,right-90,55),material,normal,palette.secondary_text,true);
-        text(dc,Rect::new(right-90,12,right,55),if self.eco {"Эко 3с F4"} else {"1с F4"},normal,palette.accent,true);
+        text(dc,Rect::new(right-184,CAPTION_HEIGHT,right-90,74),material,normal,palette.secondary_text,true);
+        text(dc,Rect::new(right-90,CAPTION_HEIGHT,right,74),if self.eco {"Эко 3с F4"} else {"1с F4"},normal,palette.accent,true);
         let cpu = self.snapshot.cpu.map_or("—".into(), |v| format!("{v:.1}%"));
         let mem = self.snapshot.memory.map_or("—".into(), |m| format!("{:.1} / {:.1} ГиБ", m.used() as f64/1073741824.0, m.total as f64/1073741824.0));
-        let mem_percent = self.snapshot.memory.and_then(|m| m.percent());
         let count = self.snapshot.processes.len().to_string();
-        for (i,(label,value,percent)) in [("ЦП",cpu,self.snapshot.cpu),("Память",mem,mem_percent),("Процессы",count,None)].into_iter().enumerate() {
+        for (i,(label,value)) in [("ЦП",cpu),("Память",mem),("Процессы",count)].into_iter().enumerate() {
             let p = panels[i];
-            text(dc, Rect::new(p.x+14,p.y+9,p.x+p.width-12,p.y+35),label,normal,palette.secondary_text,false);
-            text(dc, Rect::new(p.x+14,p.y+34,p.x+p.width-12,p.y+77),&value,large,palette.text,false);
-            if let Some(v)=percent {
-                let left = p.x+14;
-                let width = (p.width-28).max(0);
-                fill(dc, Rect::new(left,p.y+83,left+width,p.y+87),palette.border);
-                fill(dc, Rect::new(left,p.y+83,left+(width as f64*v.clamp(0.0,100.0)/100.0) as i32,p.y+87),palette.accent);
+            text(dc, Rect::new(p.x+14,p.y+5,p.x+p.width-12,p.y+29),label,normal,palette.secondary_text,false);
+            text(dc, Rect::new(p.x+14,p.y+28,p.x+p.width-12,p.y+71),&value,large,palette.text,false);
+            let graph_rect = Rect::new(p.x+14,p.y+75,p.x+p.width-14,p.y+111);
+            if i==0 { graph(dc,graph_rect,&self.cpu_history,palette.accent,palette.border); }
+            else if i==1 { graph(dc,graph_rect,&self.memory_history,palette.accent,palette.border); }
+            else {
+                let threads: u64 = self.snapshot.processes.iter().map(|p|u64::from(p.threads)).sum();
+                text(dc,graph_rect,&format!("{threads} потоков"),normal,palette.secondary_text,false);
             }
         }
         let filter = if self.view.query.is_empty() { "Фильтр: начните печатать имя или PID".into() }
             else { format!("Фильтр: {}   (Esc — очистить)", self.view.query) };
-        text(dc, Rect::new(28,186,w-155,222),&filter,normal,palette.text,false);
-        text(dc, Rect::new(w-150,186,w-28,222),&format!("{} / {}",self.view.indices.len(),self.snapshot.processes.len()),normal,palette.secondary_text,true);
+        text(dc, Rect::new(28,TABLE_Y+5,w-260,HEADER_Y),&filter,normal,palette.text,false);
+        text(dc, Rect::new(w-255,TABLE_Y+5,w-182,HEADER_Y),&format!("{} / {}",self.view.indices.len(),self.snapshot.processes.len()),normal,palette.secondary_text,true);
+        let action_rect=Rect::new(w-168,TABLE_Y+7,w-28,HEADER_Y-4);
+        let eligible=self.can_terminate();
+        if eligible { fill(dc,action_rect,if self.pressed==Some(Action::Terminate) {palette.border} else {palette.accent}); }
+        text_center(dc,action_rect,"Завершить",bold,if eligible {palette.on_accent} else {palette.secondary_text});
         let columns = self.columns();
         for (i,(label,sort)) in [("Имя процесса",Sort::Name),("PID",Sort::Pid),("ЦП, %",Sort::Cpu),("Память, МиБ",Sort::Memory),("Потоки",Sort::Threads)].into_iter().enumerate() {
             let title = if self.view.sort == sort { format!("{label} {}",if self.view.descending {"↓"} else {"↑"}) } else { label.into() };
@@ -306,13 +380,18 @@ impl State {
             let row = &self.snapshot.processes[index];
             let y = ROWS_Y + line as i32 * ROW_HEIGHT;
             if y+ROW_HEIGHT > h-FOOTER { break; }
+            let selected=row.key.is_some() && self.view.selected==row.key;
+            if selected {
+                fill(dc,Rect::new(MARGIN+8,y,w-MARGIN-10,y+ROW_HEIGHT),palette.border);
+                fill(dc,Rect::new(MARGIN+8,y,MARGIN+11,y+ROW_HEIGHT),palette.accent);
+            }
             let values = [&row.name, &row.pid.to_string(),
                 &row.cpu.map_or("—".into(),|v|format!("{v:.1}")),
                 &row.working_set.map_or("—".into(),|v|format!("{:.1}",v as f64/1048576.0)),
                 &row.threads.to_string()];
             for (i,value) in values.into_iter().enumerate() {
                 text(dc,Rect::new(columns[i]+3,y,columns[i+1]-5,y+ROW_HEIGHT),value,normal,
-                    if i==0 {palette.text} else {palette.secondary_text},i!=0);
+                    if selected || i==0 {palette.text} else {palette.secondary_text},i!=0);
             }
         }
         let total=self.view.indices.len();
@@ -325,7 +404,9 @@ impl State {
             fill(dc,Rect::new(w-MARGIN-7,y,w-MARGIN-3,y+thumb),palette.accent);
         }
         let footer = if self.error.is_some() {"Ошибка опроса · данные могут устареть"}
-            else if !self.timer_running {"Опрос приостановлен"} else {"Только чтение · колёсико / ↑↓ · сортировка по заголовкам"};
+            else if !self.timer_running {"Опрос приостановлен"}
+            else if let Some(status)=&self.action_status {status}
+            else {"Выберите процесс · Delete — завершение с подтверждением"};
         let own = self.snapshot.processes.iter().find(|r| r.pid == std::process::id());
         let own_mem = own.and_then(|r| r.working_set).map_or("—".into(),|v|format!("{:.1} МиБ",v as f64/1048576.0));
         let own_cpu = own.and_then(|r| r.cpu).map_or("—".into(),|v|format!("{v:.1}%"));
@@ -333,7 +414,13 @@ impl State {
         text(dc,Rect::new(w-230,h-FOOTER,w-20,h),&format!("RWin: {own_mem} · {own_cpu}"),normal,palette.accent,true);
     }
 }
-fn text(dc: Handle, mut bounds: Rect, value: &str, font: &Font, color: Color, right: bool) {
+fn text(dc: Handle, bounds: Rect, value: &str, font: &Font, color: Color, right: bool) {
+    draw_text(dc,bounds,value,font,color,if right {2} else {0});
+}
+fn text_center(dc: Handle,bounds: Rect,value:&str,font:&Font,color:Color) {
+    draw_text(dc,bounds,value,font,color,1);
+}
+fn draw_text(dc: Handle, mut bounds: Rect, value: &str, font: &Font, color: Color, align: u32) {
     if bounds.right<=bounds.left || bounds.bottom<=bounds.top { return; }
     let text = wide(value);
     // SAFETY: live DC and font; UTF-16 buffer and RECT remain valid for synchronous calls.
@@ -343,7 +430,7 @@ fn text(dc: Handle, mut bounds: Rect, value: &str, font: &Font, color: Color, ri
         let old = SelectObject(dc, chosen);
         SetTextColor(dc,rgb(color));
         SetBkMode(dc,1);
-        DrawTextW(dc,text.as_ptr(),(text.len()-1) as i32,&mut bounds,0x20|0x4|0x8000|0x800|if right {2} else {0});
+        DrawTextW(dc,text.as_ptr(),(text.len()-1) as i32,&mut bounds,0x20|0x4|0x8000|0x800|align);
         if !old.is_null() { SelectObject(dc,old); }
     }
 }
@@ -352,10 +439,79 @@ fn fill(dc: Handle, bounds: Rect, color: Color) {
     unsafe { SetDCBrushColor(dc,rgb(color)); FillRect(dc,&bounds,GetStockObject(18)); }
 }
 
+fn graph(dc:Handle,bounds:Rect,history:&History,color:Color,grid:Color) {
+    if bounds.right<=bounds.left || bounds.bottom<=bounds.top {return;}
+    let mut points=[Point::default();HISTORY_LEN];
+    let mut used=0;
+    let width=bounds.right-bounds.left-1;
+    let height=bounds.bottom-bounds.top-1;
+    fill(dc,Rect::new(bounds.left,bounds.bottom-1,bounds.right,bounds.bottom),grid);
+    // SAFETY: shared stock pen is not owned; all point slices are bounded and
+    // valid for synchronous Polyline, and the previous pen is restored.
+    unsafe {
+        let previous=SelectObject(dc,GetStockObject(19));
+        SetDCPenColor(dc,rgb(color));
+        for (slot,value) in history.iter() {
+            if let Some(v)=value {
+                points[used]=Point{x:bounds.left+width*slot as i32/(HISTORY_LEN as i32-1),
+                    y:bounds.bottom-1-(height as f32*v/100.0).round() as i32};
+                used+=1;
+            } else {
+                if used>1 {Polyline(dc,points.as_ptr(),used as i32);}
+                used=0;
+            }
+        }
+        if used>1 {Polyline(dc,points.as_ptr(),used as i32);}
+        if !previous.is_null(){SelectObject(dc,previous);}
+    }
+}
+
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 
 fn with_state<R>(f: impl FnOnce(&mut State)->R) -> Option<R> {
     STATE.with(|slot| slot.try_borrow_mut().ok().and_then(|mut slot| slot.as_mut().map(f)))
+}
+fn confirm_termination(hwnd: Handle) {
+    let candidate = with_state(|s| {
+        if !s.can_terminate() {return None;}
+        let row=s.view.selected_row(&s.snapshot.processes)?;
+        let result=Some((row.key?,row.name.clone()));
+        s.confirming=true;
+        result
+    }).flatten();
+    let Some((key,name))=candidate else {return;};
+    let message=wide(&format!("Принудительно завершить {name} (PID {})?\n\nНесохранённые данные могут быть потеряны. Продолжить?",key.pid));
+    let title=wide("RWin — Подтверждение завершения");
+    // SAFETY: modal dialog belongs to the live window; buffers are NUL-terminated.
+    // No RefCell borrow is held while its nested message loop runs. Default is No.
+    let answer=unsafe{MessageBoxW(hwnd,message.as_ptr(),title.as_ptr(),0x4|0x30|0x100)};
+    let status=if answer==6 {
+        match terminate_selected(key,&name) {
+            Ok(())=>Some(format!("Запрошено завершение PID {}",key.pid)),
+            Err(err)=>Some(format!("Отказ: {err}")),
+        }
+    } else {None};
+    with_state(|s|{
+        s.confirming=false;
+        if let Some(status)=status {s.action_status=Some(status);s.refresh();}
+        s.invalidate(hwnd);
+    });
+}
+fn perform_action(hwnd:Handle,action:Action) {
+    match action {
+        Action::Terminate=>confirm_termination(hwnd),
+        Action::Caption(button)=>{
+            // SAFETY: valid owning window, no active state borrow; standard
+            // ShowWindow commands and DestroyWindow may dispatch messages.
+            unsafe {
+                match button {
+                    Caption::Minimize=>{ShowWindow(hwnd,6);}
+                    Caption::Maximize=>{ShowWindow(hwnd,if IsZoomed(hwnd)!=0 {9} else {3});}
+                    Caption::Close=>{DestroyWindow(hwnd);}
+                }
+            }
+        }
+    }
 }
 unsafe extern "system" fn window_proc(hwnd: Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch(hwnd,msg,wp,lp))) {
@@ -385,7 +541,30 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
             // SAFETY: this message supplies a writable MINMAXINFO pointer.
             let info=unsafe { &mut *(lp as *mut MinMaxInfo) };
             info.min_track=Point{x:720,y:500};
+            let mut monitor_info=MonitorInfo{size:size_of::<MonitorInfo>() as u32,monitor:Rect::default(),work:Rect::default(),flags:0};
+            // SAFETY: live window, nearest monitor, and initialized ABI output.
+            let ok=unsafe {GetMonitorInfoW(MonitorFromWindow(hwnd,2),&mut monitor_info)!=0};
+            if ok {
+                let m=monitor_info.monitor;let a=monitor_info.work;
+                info.max_position=Point{x:a.left-m.left,y:a.top-m.top};
+                info.max_size=Point{x:a.right-a.left,y:a.bottom-a.top};
+            }
             0
+        }
+        WM_NCCALCSIZE => 0,
+        WM_NCHITTEST => {
+            let mut p=Point{x:(lp&0xffff) as i16 as i32,y:((lp>>16)&0xffff) as i16 as i32};
+            let mut rect=Rect::default();
+            // SAFETY: live window and valid output coordinates; signed screen
+            // coordinates are translated to client coordinates.
+            let ok=unsafe {ScreenToClient(hwnd,&mut p)!=0 && GetClientRect(hwnd,&mut rect)!=0};
+            if ok {
+                // SAFETY: live window.
+                frame_hit(rect.right,rect.bottom,p.x,p.y,unsafe{IsZoomed(hwnd)!=0})
+            } else {
+                // SAFETY: forward unhandled message to standard dispatcher.
+                unsafe{DefWindowProcW(hwnd,msg,wp,lp)}
+            }
         }
         WM_ERASEBKGND => 1,
         WM_SIZE => {
@@ -393,11 +572,23 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
                 if wp==1 {
                     s.stop_timer(hwnd);
                     s.sampler.reset();
+                    s.cpu_history.clear();
+                    s.memory_history.clear();
                 } else {
-                    if !s.timer_running { s.refresh(); s.start_timer(hwnd); }
+                    s.maximized=wp==2;
+                    if !s.timer_running && !s.resizing { s.refresh(); s.start_timer(hwnd); }
                     s.invalidate(hwnd);
                 }
             });
+            0
+        }
+        WM_ENTERSIZEMOVE => {
+            with_state(|s|{s.resizing=true;s.stop_timer(hwnd);});
+            0
+        }
+        WM_EXITSIZEMOVE => {
+            with_state(|s|{s.resizing=false;s.frame=None;s.sampler.reset();s.cpu_history.clear();s.memory_history.clear();
+                s.refresh();s.start_timer(hwnd);s.invalidate(hwnd);});
             0
         }
         WM_TIMER if wp==TIMER => { with_state(|s| { if s.timer_running { s.refresh(); s.invalidate(hwnd); } }); 0 }
@@ -426,6 +617,10 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
             0
         }
         WM_KEYDOWN => {
+            if wp==0x2e {
+                if lp&(1<<30)==0 {confirm_termination(hwnd);}
+                return 0;
+            }
             let handled=with_state(|s| {
                 let page=s.visible().max(1) as isize;
                 match wp {
@@ -444,9 +639,34 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
         WM_CHAR => { with_state(|s| { s.stream_char(wp as u16); s.invalidate(hwnd); }); 0 }
         WM_LBUTTONDOWN => {
             let x=(lp&0xffff) as i16 as i32; let y=((lp>>16)&0xffff) as i16 as i32;
-            with_state(|s| { s.click(hwnd,x,y); s.invalidate(hwnd); });
+            let captured=with_state(|s| {
+                s.pressed=s.hit_action(x,y);
+                if s.pressed.is_none(){s.click(hwnd,x,y);}
+                s.invalidate(hwnd);
+                s.pressed.is_some()
+            }).unwrap_or(false);
+            if captured {
+                // SAFETY: live owning window; button release is tracked even outside it.
+                unsafe{SetCapture(hwnd);}
+            }
             0
         }
+        WM_LBUTTONUP => {
+            let x=(lp&0xffff) as i16 as i32;let y=((lp>>16)&0xffff) as i16 as i32;
+            let (had,action)=with_state(|s|{
+                let pressed=s.pressed.take();
+                let action=pressed.filter(|a|Some(*a)==s.hit_action(x,y));
+                s.invalidate(hwnd);
+                (pressed.is_some(),action)
+            }).unwrap_or((false,None));
+            if had {
+                // SAFETY: this UI thread owns the capture set during button press.
+                unsafe{ReleaseCapture();}
+            }
+            if let Some(action)=action {perform_action(hwnd,action);}
+            0
+        }
+        WM_CAPTURECHANGED => {with_state(|s|{s.pressed=None;s.invalidate(hwnd);});0}
         _ => {
             // SAFETY: forwarding standard unhandled messages.
             unsafe { DefWindowProcW(hwnd,msg,wp,lp) }
@@ -480,7 +700,12 @@ pub fn run(smoke: bool)->Result<(),()> {
         i32::MIN,i32::MIN,980,720,null_mut(),null_mut(),instance,null_mut())};
     if hwnd.is_null(){drop(STATE.with(|s|s.borrow_mut().take()));return Err(());}
     // SAFETY: valid HWND on owning thread.
-    unsafe {ShowWindow(hwnd,5);UpdateWindow(hwnd);}
+    unsafe {
+        // Recalculate the non-client area without moving or resizing the window.
+        SetWindowPos(hwnd,null_mut(),0,0,0,0,0x1|0x2|0x4|0x10|0x20);
+        ShowWindow(hwnd,5);
+        UpdateWindow(hwnd);
+    }
     if smoke {
         let painted = with_state(|s| s.frame.is_some() && s.timer_running && !s.snapshot.processes.is_empty()).unwrap_or(false);
         // SAFETY: live test window, no active state borrow.

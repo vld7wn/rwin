@@ -1,4 +1,4 @@
-//! Read-only metrics, with unavailable data kept distinct from zero.
+//! Read-only metrics and narrowly scoped, explicitly requested process control.
 use std::collections::HashMap;
 
 #[cfg(windows)]
@@ -55,6 +55,7 @@ pub struct ProcessRow {
     pub threads: u32,
     pub cpu: Option<f64>,
     pub working_set: Option<u64>,
+    pub key: Option<ProcessKey>,
 }
 
 #[derive(Debug, Default)]
@@ -91,7 +92,8 @@ impl Sampler {
                 Some((elapsed as f64 / total as f64 * 100.0).clamp(0.0, 100.0))
             });
             ProcessRow { pid: p.pid, name: p.name, threads: p.threads,
-                cpu: process_cpu, working_set: p.working_set }
+                cpu: process_cpu, working_set: p.working_set,
+                key: p.identity_and_ticks.map(|(creation, _)| ProcessKey {pid: p.pid, creation}) }
         }).collect();
         self.previous_processes = next;
         self.previous_system = raw.ticks;
@@ -102,6 +104,38 @@ impl Sampler {
     pub fn sample(&mut self) -> Result<Snapshot, String> {
         windows::collect().map(|raw| self.ingest(raw))
     }
+}
+
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProcessKey {
+    pub pid: u32,
+    pub creation: u64,
+}
+
+/// Cheap preflight; the native operation also validates identity, owner,
+/// session, image location and critical status on its exact opened handle.
+pub fn process_action_allowed(key: ProcessKey, name: &str, own_pid: u32) -> bool {
+    if key.pid <= 4 || key.pid == own_pid || key.creation == 0 || name.is_empty() {
+        return false;
+    }
+    const PROTECTED: &[&str] = &[
+        "system", "system idle process", "registry", "smss.exe", "csrss.exe",
+        "wininit.exe", "winlogon.exe", "lsass.exe", "services.exe", "svchost.exe",
+        "dwm.exe", "explorer.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe",
+        "searchhost.exe", "searchapp.exe", "searchui.exe", "searchindexer.exe",
+        "systemsettings.exe", "shellappruntime.exe", "runtimebroker.exe", "taskhostw.exe",
+        "sihost.exe", "ctfmon.exe", "msmpeng.exe", "securityhealthservice.exe",
+        "securityhealthsystray.exe", "logonui.exe", "lsaiso.exe",
+    ];
+    !PROTECTED.iter().any(|entry| name.eq_ignore_ascii_case(entry))
+}
+
+/// Explicit single-process termination. Never used by polling or integration.
+/// Caller must obtain confirmation from the interactive user before calling.
+#[cfg(windows)]
+pub fn terminate_selected(key: ProcessKey, expected_name: &str) -> Result<(), String> {
+    windows::terminate_selected(key, expected_name)
 }
 
 #[cfg(test)]
@@ -120,7 +154,9 @@ mod tests {
         let second = s.ingest(raw(200, 80, 1, 30));
         assert_eq!(second.cpu, Some(70.0));
         assert_eq!(second.processes[0].cpu, Some(20.0));
-        assert_eq!(s.ingest(raw(300, 100, 2, 60)).processes[0].cpu, None);
+        let reused = s.ingest(raw(300, 100, 2, 60));
+        assert_eq!(reused.processes[0].cpu, None);
+        assert_eq!(reused.processes[0].key, Some(ProcessKey { pid: 7, creation: 2 }));
     }
     #[test]
     fn reset_discards_old_counters_and_regressions() {
@@ -129,6 +165,15 @@ mod tests {
         assert_eq!(s.ingest(raw(90, 40, 1, 5)).cpu, None);
         s.reset();
         assert_eq!(s.ingest(raw(200, 80, 1, 30)).cpu, None);
+    }
+    #[test]
+    fn preflight_refuses_self_and_shell() {
+        let key = ProcessKey { pid: 120, creation: 40 };
+        assert!(!process_action_allowed(key, "Explorer.EXE", 10));
+        assert!(!process_action_allowed(key, "app.exe", 120));
+        assert!(!process_action_allowed(ProcessKey { pid: 4, ..key }, "app.exe", 120));
+        assert!(!process_action_allowed(ProcessKey { creation: 0, ..key }, "app.exe", 10));
+        assert!(process_action_allowed(key, "app.exe", 10));
     }
     #[test]
     fn missing_metrics_and_memory_percent() {

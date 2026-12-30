@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod glass;
+pub mod history;
 
 use std::fmt;
 
