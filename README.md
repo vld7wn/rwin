@@ -5,7 +5,7 @@ The target is direct, verified, reversible replacement of agreed Windows
 user-facing components on Home and Pro, with an original Liquid Glass design
 system. It is not a kernel replacement or an overlay on stock Explorer.
 
-**Current state: v0.8.0 preview, not a Windows shell or installer.** The workspace
+**Current state: v0.9.0 preview, not a Windows shell or installer.** The workspace
 contains read-only host diagnostics, a module dependency model, original visual
 tokens, a native process monitor with explicit guarded process control, and an integration review gate. No system replacement or configuration changes are implemented.
 
@@ -21,6 +21,7 @@ tokens, a native process monitor with explicit guarded process control, and an i
 - [Clear glass and independent window chrome v0.5.1 ADR](docs/adr/0006-clear-glass.md)
 - [Process tree v0.6.0 ADR](docs/adr/0007-process-tree.md)
 - [Executable groups v0.7.0 ADR](docs/adr/0008-application-groups.md)
+- [Native Processes overview v0.9.0 ADR](docs/adr/0010-process-overview.md)
 - [Windows file signature indicators v0.8.0 ADR](docs/adr/0009-signature-indicators.md)
 
 ## Development
@@ -60,7 +61,9 @@ supports column sorting, text/PID filtering, scrolling, light/dark and
 three material profiles (Glass, Crystal and Solid), a custom resizable caption, and bounded CPU/memory histories. Glass and Crystal use real per-pixel translucent cold-blue glass by default (Clear), with thin borders, rounded corners and a single custom caption. F7 requests documented Desktop Acrylic (DWM blur); Windows or a VM may return an opaque material. If the request fails, Clear is attempted. Clear itself does not blur or refract the desktop. No screen capture or continuous animation. The material cache is bounded at 640 × 420 × 4 bytes; Clear uses one full-size 32-bit DIB (up to 4,194,304 pixels) and a 64-row glyph mask; DWM uses the smaller striped surface. If presentation fails or exceeds the allocation cap, the opaque renderer is used. The footer displays the monitor's own working set
 and CPU share. CPU values require two samples; inaccessible values are not
 treated as zero. Working set includes shared pages and is not private memory.
-**Process tree (F8):** on the Processes tab, cycle List / Tree / Applications or click the visible mode control. Click +/− to expand or collapse a parent. Sorting applies to siblings; filtering keeps ancestors visible and temporarily expands matching paths. Relationships require verified creation identities and an older parent. Tree metrics remain individual. Applications groups only identical verified executable paths, displays the sum of all members' CPU, working-set memory and threads, and leaves incomplete metrics unknown. Summed working sets may double-count shared pages. Groups are initially collapsed; synthetic group headers are never process-action targets. This is executable grouping, not a package/app-family classifier or signature validation. The Details tab remains flat.
+**Overview (default):** groups observed desktop applications, background processes, images under the Windows directory (path only, not trust), and unclassified processes. Groups use exact executable paths. File descriptions and small resource icons are loaded asynchronously for visible image paths only, with bounded caching. Window counts are observed visible titled top-level windows, and one title is shown where space permits. Read/write I/O throughput includes all read/write I/O, not disk or network separately; unavailable counters remain dashes. Thin CPU/RAM indicators reflect actual fractions. Switch to `--list` for the previous lightweight flat mode; combine with `--no-signatures` for a minimal baseline.
+
+**Process tree (F8):** on the Processes tab, cycle Overview / List / Tree / Applications or click the visible mode control. Click +/− to expand or collapse a parent. Sorting applies to siblings; filtering keeps ancestors visible and temporarily expands matching paths. Relationships require verified creation identities and an older parent. Tree metrics remain individual. Applications groups only identical verified executable paths, displays the sum of all members' CPU, working-set memory and threads, and leaves incomplete metrics unknown. Summed working sets may double-count shared pages. Groups are initially collapsed; synthetic group headers are never process-action targets. This is executable grouping, not a package/app-family classifier or signature validation. The Details tab remains flat.
 
 **Windows file signature indicator (F9):** a small shield below a real process row appears only after local Authenticode verification of its executable on disk. RWin requires a canonical Windows-directory path, the Windows publisher certificate and Microsoft root public key, and a successful embedded or catalog signature verification with cache-only revocation checking. Missing APIs, inaccessible files, unverified identities, missing or inconclusive revocation data, and other signers never produce a shield. No process memory is attested; a shield is neither a malware verdict nor permission to terminate. The worker checks visible rows asynchronously, one request per poll, and uses bounded expiring caches. F9 toggles display and scheduling; `--no-signatures` disables the worker at launch. Synthetic application group headers never carry a shield.
 
@@ -112,7 +115,7 @@ RWin — самостоятельная системная среда для Win
 единый оригинальный дизайн Liquid Glass и прямая, проверяемая, обратимая
 системная интеграция согласно ТЗ. Ядро Windows и защитные механизмы сохраняются.
 
-Текущая версия — v0.8.0 preview, **не готовая оболочка и не установщик**.
+Текущая версия — v0.9.0 preview, **не готовая оболочка и не установщик**.
 Четыре библиотеки и диагностическое приложение собираются на Fedora без
 сторонних Cargo-зависимостей; команды выше подходят для локальной проверки.
 `status` читает сведения об окружении, `modules` показывает каталог модулей,
@@ -138,7 +141,9 @@ RWin — самостоятельная системная среда для Win
 не размывает реальный фон. При ошибке используется непрозрачный резервный режим.
 Повторный замер F5 необходим: Clear использует полноразмерный буфер окна.
 F6 или щелчок по вкладке — «Процессы», «Производительность» и «Подробности».
-F8 (или кнопка «Список / Дерево / Приложения F8») переключает представление
+**Обзор по умолчанию:** приложения с наблюдаемыми окнами, фоновые процессы, компоненты Windows по пути и неопределённые. Категория не подтверждает подлинность. Названия и иконки берутся из ресурсов исполняемых файлов в ограниченном фоновом задании; отображается число наблюдаемых окон и один заголовок. В/В показывает суммарное чтение и запись (не отдельные диск/сеть), неизвестные значения обозначены тире. `--list --no-signatures` — облегчённый режим без обзора и проверки подписей.
+
+F8 (или кнопка «Обзор / Список / Дерево / Приложения F8») переключает представление
 процессов; +/− раскрывают и сворачивают ветви. Поиск показывает цепочку
 родителей найденных процессов, сортировка действует в пределах ветвей.
 В дереве показатели относятся к отдельному процессу, а не сумме ветви.

@@ -22,6 +22,7 @@ unsafe extern "system" {
 }
 #[link(name="user32")]
 unsafe extern "system" {
+    fn DrawIconEx(dc:Handle,x:i32,y:i32,icon:Handle,w:i32,h:i32,step:u32,brush:Handle,flags:u32)->i32;
     fn SystemParametersInfoW(action:u32,param:u32,value:*mut c_void,flags:u32)->i32;
     fn GetWindowLongPtrW(hwnd:Handle,index:i32)->isize;
     fn SetWindowLongPtrW(hwnd:Handle,index:i32,value:isize)->isize;
@@ -36,6 +37,34 @@ unsafe extern "system" {
     fn DeleteObject(object:Handle)->i32;
     fn GdiFlush()->i32;
     fn BitBlt(dst:Handle,x:i32,y:i32,w:i32,h:i32,src:Handle,sx:i32,sy:i32,rop:u32)->i32;
+}
+
+#[link(name="msimg32")]
+unsafe extern "system" {
+    fn AlphaBlend(dst:Handle,x:i32,y:i32,w:i32,h:i32,src:Handle,sx:i32,sy:i32,sw:i32,sh:i32,blend:BlendFunction)->i32;
+}
+/// Rasterize on black and white to recover premultiplied icon alpha,
+/// including legacy AND/XOR-mask icons. No GDI handles cross threads.
+pub(super) fn raster_icon(icon:Handle)->Option<[u32;256]> {
+    let mut dib=Dib::new(16,16)?;
+    let mut black=[0u32;256];
+    dib.pixels_mut().fill(0);
+    // SAFETY: owned DIB/DC, valid icon retained by caller; flush before CPU access.
+    if unsafe{DrawIconEx(dib.dc,0,0,icon,16,16,0,null_mut(),3)}==0{return None;}
+    // SAFETY: sync GDI output.
+    unsafe{GdiFlush();}
+    black.copy_from_slice(dib.pixels());
+    dib.pixels_mut().fill(0x00ffffff);
+    // SAFETY: same DIB and icon, white background for coverage.
+    if unsafe{DrawIconEx(dib.dc,0,0,icon,16,16,0,null_mut(),3)}==0{return None;}
+    // SAFETY: sync GDI output before reading.
+    unsafe{GdiFlush();}
+    for (b,&w) in black.iter_mut().zip(dib.pixels()) {
+        let difference=[0,8,16].into_iter().map(|shift|((w>>shift)&255).saturating_sub((*b>>shift)&255)).max().unwrap_or(255);
+        let a=255-difference;
+        *b=(a<<24)|(((*b>>16)&255).min(a)<<16)|(((*b>>8)&255).min(a)<<8)|(*b&255).min(a);
+    }
+    Some(black)
 }
 
 /// Change only the current window's extended style, never OS settings.
@@ -259,6 +288,28 @@ impl Canvas<'_> {
     }
     pub(super) fn polyline(&mut self,points:&[Point],color:Color) {
         match self {Self::Opaque(dc)=>polyline_raw(*dc,points,color),Self::Acrylic(s)=>s.polyline(points,color)}
+    }
+    pub(super) fn icon(&mut self,x:i32,y:i32,pixels:&[u32;256]) {
+        match self {
+            Self::Opaque(dc)=>{
+                if let Some(mut dib)=Dib::new(16,16) {
+                    dib.pixels_mut().copy_from_slice(pixels);
+                    // SAFETY: source bitmap remains alive through AlphaBlend and GDI flush on drop.
+                    unsafe {AlphaBlend(*dc,x,y,16,16,dib.dc,0,0,16,16,BlendFunction{operation:0,flags:0,constant_alpha:255,alpha_format:1});}
+                }
+            }
+            Self::Acrylic(s)=>{
+                let w=s.width() as usize;let top=s.y;let bottom=top+s.rows;
+                let dst=s.stripe.pixels_mut();
+                for dy in 0..16 {for dx in 0..16 {
+                    let (px,py)=(x+dx,y+dy);
+                    if (0..w as i32).contains(&px) && (top..bottom).contains(&py){
+                        let i=(py-top) as usize*w+px as usize;
+                        dst[i]=over(dst[i],pixels[(dy*16+dx) as usize]);
+                    }
+                }}
+            }
+        }
     }
     pub(super) fn intersects(&self,r:Rect)->bool {
         match self {Self::Opaque(_)=>true,Self::Acrylic(s)=>s.intersects(r)}

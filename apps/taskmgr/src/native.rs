@@ -12,8 +12,9 @@ use rwin_ui::{Color, Motion, Quality, Theme, ThemeMode};
 use rwin_ui::glass::{GlassFrame, Panel};
 use rwin_ui::history::{HISTORY_LEN, History};
 mod glass_host;
+mod metadata;
 use glass_host::{Canvas,Surface};
-use crate::view::{ProcessMode,Tab,Caption, CAPTION_HEIGHT, CAPTION_BUTTON_WIDTH, Sort, View, caption_button, frame_hit};
+use crate::view::{ProcessMode,Tab,Caption, CAPTION_HEIGHT, CAPTION_BUTTON_WIDTH, Sort, View, display_name, caption_button, frame_hit};
 
 type Handle = *mut c_void;
 type Wparam = usize;
@@ -171,6 +172,7 @@ struct Measurement { started: Instant, duration: Duration, counters: Benchmark }
 struct State {
     sampler: Sampler,
     signatures:SignatureMonitor,
+    metadata:metadata::Metadata,
     show_signatures:bool,
     snapshot: Snapshot,
     view: View,
@@ -205,7 +207,7 @@ struct State {
 }
 impl State {
     fn new() -> Self {
-        Self { sampler: Sampler::default(), signatures:SignatureMonitor::default(), show_signatures:true, snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,process_mode:ProcessMode::List,acrylic:false,clear:false,prefer_blur:false,presented:false,clear_pending:Cell::new(false),surface:None,
+        Self { sampler: Sampler::default(), signatures:SignatureMonitor::default(),metadata:metadata::Metadata::default(), show_signatures:true, snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,process_mode:ProcessMode::Overview,acrylic:false,clear:false,prefer_blur:false,presented:false,clear_pending:Cell::new(false),surface:None,
             theme: Theme::new(ThemeMode::Dark, Quality::Balanced, Motion::Reduced), frame: None,
             fonts: Fonts::new(), timer_running: false, eco: false, width: 900, height: 640,
             error: None, pending_surrogate: None, wheel_remainder: 0,
@@ -250,14 +252,16 @@ impl State {
         self.view.selected=None;
         self.action_status=None;
         if tab.is_list() && !tab.accepts_sort(self.view.sort) {self.view.sort=Sort::Memory;self.view.descending=true;}
-        if self.application_groups() {self.refresh();} else {self.refresh_view();}
+        self.refresh();
     }
-    fn application_groups(&self)->bool {self.tab==Tab::Processes && self.process_mode==ProcessMode::Applications}
+    fn application_groups(&self)->bool {self.tab==Tab::Processes && matches!(self.process_mode,ProcessMode::Overview|ProcessMode::Applications)}
+    fn overview(&self)->bool {self.tab==Tab::Processes && self.process_mode==ProcessMode::Overview}
     fn refresh_view(&mut self) {
         if !self.tab.is_list(){return;}
         let visible = self.visible();
         let mode=if self.tab==Tab::Processes {self.process_mode} else {ProcessMode::List};
         match mode {
+            ProcessMode::Overview=>self.view.rebuild_sections(&self.snapshot.processes,visible),
             ProcessMode::List=>self.view.rebuild(&self.snapshot.processes,visible),
             ProcessMode::Tree=>self.view.rebuild_tree(&self.snapshot.processes,visible),
             ProcessMode::Applications=>self.view.rebuild_groups(&self.snapshot.processes,visible),
@@ -270,15 +274,18 @@ impl State {
         self.view.offset=0;
         self.view.selected=None;
         self.action_status=None;
-        if self.application_groups(){self.refresh();}else{self.refresh_view();}
+        if !self.overview() && matches!(self.view.sort,Sort::Io|Sort::Windows){self.view.sort=Sort::Memory;self.view.descending=true;}
+        self.refresh();
     }
     fn tree_control(&self)->Rect {
         Rect::new(self.width-420,self.table_y()+7,self.width-265,self.header_y()-4)
     }
     fn refresh(&mut self) {
         let images=self.application_groups();
-        match self.sampler.sample_with_images(images) {
-            Ok(data) => {
+        let overview=self.overview();
+        match self.sampler.sample_with_options(images,overview) {
+            Ok(mut data) => {
+                if overview {self.metadata.apply(&mut data.processes);}
                 self.cpu_history.push(data.cpu);
                 self.memory_history.push(data.memory.and_then(|m| m.percent()));
                 self.snapshot = data;
@@ -292,11 +299,16 @@ impl State {
             }
         }
         self.refresh_view();
+        if overview && self.error.is_none(){
+            self.metadata.request(self.view.indices.iter().enumerate().skip(self.view.offset).take(self.visible())
+                .filter(|(pos,_)|self.view.section_row(*pos).is_none())
+                .filter_map(|(_,index)|self.snapshot.processes[*index].image.as_ref()));
+        }
         // Request only visible real rows. Synthetic group headers must never
         // inherit an arbitrary member's badge. One bounded asynchronous job.
         if self.show_signatures && self.tab.is_list() && self.error.is_none(){
             let visible=self.view.indices.iter().enumerate().skip(self.view.offset).take(self.visible())
-                .filter(|(pos,_)|self.view.group_row(*pos).is_none())
+                .filter(|(pos,_)|!self.view.synthetic(*pos))
                 .filter_map(|(_,index)|self.snapshot.processes[*index].key);
             self.signatures.tick(&self.snapshot,visible);
         }
@@ -419,13 +431,15 @@ impl State {
         if self.tab==Tab::Details {
             &[("Имя",Sort::Name),("PID",Sort::Pid),("PPID",Sort::Parent),("ЦП, %",Sort::Cpu),
                 ("ЦП, с",Sort::CpuTime),("RAM, МиБ",Sort::Memory),("Private, МиБ",Sort::Private),("Потоки",Sort::Threads)]
+        } else if self.overview(){
+            &[("Приложение / процесс",Sort::Name),("PID",Sort::Pid),("Окна",Sort::Windows),("ЦП, %",Sort::Cpu),("RAM, МиБ",Sort::Memory),("В/В, МиБ/с",Sort::Io),("Потоки",Sort::Threads)]
         } else {
             &[("Имя процесса",Sort::Name),("PID",Sort::Pid),("ЦП, %",Sort::Cpu),("Память, МиБ",Sort::Memory),("Потоки",Sort::Threads)]
         }
     }
     fn columns(&self) -> [i32; 9] {
         let left=MARGIN+12;let avail=(self.width-MARGIN-18-left).max(10);
-        let perc:&[i32]=if self.tab==Tab::Details {&[0,25,32,39,48,60,74,90,100]} else {&[0,43,55,69,87,100]};
+        let perc:&[i32]=if self.tab==Tab::Details {&[0,25,32,39,48,60,74,90,100]} else if self.overview(){&[0,36,45,54,64,76,90,100]}else {&[0,43,55,69,87,100]};
         let mut edges=[left;9];
         for (i,p) in perc.iter().enumerate(){edges[i]=left+avail*p/100;}
         edges
@@ -654,7 +668,13 @@ impl State {
             let y = rows_y + line as i32 * row_height;
             if y+row_height > h-FOOTER { break; }
             if !dc.intersects(Rect::new(0,y,w,y+row_height)){continue;}
-            let group=self.view.group_row(self.view.offset+line);
+            let position=self.view.offset+line;
+            if let Some((cat,count))=self.view.section_row(position){
+                text(dc,Rect::new(columns[0]+3,y,w-MARGIN-15,y+row_height),&format!("{} ({count})",cat.label()),bold,palette.accent,false);
+                fill(dc,Rect::new(columns[0]+3,y+row_height-1,w-MARGIN-15,y+row_height),palette.border);
+                continue;
+            }
+            let group=self.view.group_row(position);
             let verified=self.show_signatures && self.error.is_none() && group.is_none() && self.signatures.confirmed(row.key);
             let selected=group.is_none() && row.key.is_some() && self.view.selected==row.key;
             if selected {
@@ -667,14 +687,30 @@ impl State {
             let threads=group.map_or(u64::from(row.threads),|g|g.threads).to_string();
             let tree=self.view.tree_row(self.view.offset+line);
             let is_tree=self.tab==Tab::Processes && self.process_mode!=ProcessMode::List;
-            let name_x=columns[0]+3+if is_tree {(tree.depth.min(8) as i32)*14+18}else{0};
+            let mut name_x=columns[0]+3+if is_tree {(tree.depth.min(8) as i32)*14+18}else{0};
             if is_tree && tree.expandable {
                 text_center(dc,Rect::new(name_x-18,y,name_x,y+row_height),if tree.collapsed {"+"} else {"−"},bold,palette.accent);
             }
+            if self.overview() {
+                if let Some(icon)=row.presentation.as_ref().and_then(|p|p.icon.as_deref()) {
+                    dc.icon(name_x,y+(row_height-16)/2,icon);
+                }
+                name_x+=20;
+                // Thin intensity bars preserve legibility and glass transparency.
+                let ram_fraction=self.snapshot.memory.and_then(|m|group.map_or(row.working_set,|g|g.working_set).filter(|_|m.total>0).map(|v|v as f64/m.total as f64));
+                for (column,fraction) in [(3,group.map_or(row.cpu,|g|g.cpu).map(|v|v/100.0)),(4,ram_fraction)]{
+                    if let Some(f)=fraction.filter(|v|v.is_finite()&&*v>0.0){
+                        let width=((columns[column+1]-columns[column]-8) as f64*f.clamp(0.0,1.0)).ceil() as i32;
+                        fill(dc,Rect::new(columns[column]+4,y+row_height-3,columns[column]+4+width,y+row_height-1),palette.accent);
+                    }
+                }
+            }
+            let name=if self.overview(){display_name(row)}else{&row.name};
+            let secondary=self.overview() && self.show_signatures && !verified && group.is_none();
             let mut draw=|values:&[&str]|{
                 for (i,value) in values.iter().enumerate() {
                     let left=if i==0 {name_x}else{columns[i]+3};
-                    let bottom=if i==0 && verified {y+21}else{y+row_height};
+                    let bottom=if i==0 && (verified||secondary) {y+21}else{y+row_height};
                     text(dc,Rect::new(left,y,columns[i+1]-5,bottom),value,if group.is_some(){bold}else{normal},
                         if selected || i==0 {palette.text} else {palette.secondary_text},i!=0);
                 }
@@ -684,10 +720,20 @@ impl State {
                 let cpu_time=row.cpu_ticks.map_or("—".into(),|v|format!("{:.1}",v as f64/10_000_000.0));
                 let private=row.private_bytes.map_or("—".into(),|v|format!("{:.1}",v as f64/1048576.0));
                 draw(&[&row.name,&pid,&parent,&cpu,&cpu_time,&ram,&private,&threads]);
+            } else if self.overview() {
+                let name=group.map_or_else(||name.to_string(),|g|format!("{name} ({})",g.count));
+                let windows=group.map_or(row.window.as_ref().map_or(0,|w|w.count),|g|g.windows);
+                let windows=if windows==0 {"—".into()}else{windows.to_string()};
+                let io=group.map_or(row.io_bytes_per_sec,|g|g.io).map_or("—".into(),|v|format!("{:.2}",v/1048576.0));
+                draw(&[&name,&pid,&windows,&cpu,&ram,&io,&threads]);
             } else if let Some(g)=group {
                 let name=format!("{} ({})",row.name,g.count);
                 draw(&[&name,&pid,&cpu,&ram,&threads]);
             } else {draw(&[&row.name,&pid,&cpu,&ram,&threads]);}
+            if secondary {
+                let detail=row.window.as_ref().map_or(row.name.as_str(),|w|w.title.as_ref());
+                text(dc,Rect::new(name_x,y+20,columns[1]-5,y+row_height),detail,&self.fonts.small,palette.secondary_text,false);
+            }
             if verified && columns[1]-name_x>=15 {
                 let color=if self.theme.mode==ThemeMode::Dark {Color(143,222,193)}else{Color(19,111,85)};
                 shield(dc,name_x+5,y+28,color);
@@ -1102,7 +1148,7 @@ pub fn run(smoke: bool, benchmark_smoke: bool, initial_mode:ProcessMode, show_si
             unsafe {UpdateWindow(hwnd);}
             painted &= with_state(|s|s.tab==tab && s.frame.is_some() && s.presented).unwrap_or(false);
         }
-        for expected in [ProcessMode::Tree,ProcessMode::Applications,ProcessMode::List] {
+        for expected in [ProcessMode::List,ProcessMode::Tree,ProcessMode::Applications,ProcessMode::Overview] {
             with_state(|s|{s.toggle_process_mode();s.paint_now(hwnd);});
             painted &= with_state(|s|s.process_mode==expected && s.presented).unwrap_or(false);
         }

@@ -12,7 +12,7 @@ fn main() -> std::process::ExitCode {
             return if native::self_test() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE };
         }
         let mode = std::env::args().nth(1);
-        let initial_mode=match mode.as_deref(){Some("--tree")=>view::ProcessMode::Tree,Some("--groups")=>view::ProcessMode::Applications,_=>view::ProcessMode::List};
+        let initial_mode=match mode.as_deref(){Some("--tree")=>view::ProcessMode::Tree,Some("--groups")=>view::ProcessMode::Applications,Some("--list")=>view::ProcessMode::List,_=>view::ProcessMode::Overview};
         if native::run(mode.as_deref() == Some("--ui-smoke"), mode.as_deref() == Some("--benchmark-smoke"), initial_mode, !std::env::args().any(|a|a=="--no-signatures")).is_ok() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
     }
     #[cfg(not(windows))]

@@ -1,7 +1,7 @@
 //! Native documented Windows APIs. Polling is query-only; explicit termination
 //! has its own validated handle and never requests privilege elevation.
-use super::{ImagePaths, Memory, ProcessKey, RawProcess, RawSample, SystemInfo, SystemTicks, process_action_allowed};
-use std::{ffi::c_void, sync::Arc};
+use super::{ProcessCategory, WindowInfo, ImagePaths, Memory, ProcessKey, RawProcess, RawSample, SystemInfo, SystemTicks, process_action_allowed};
+use std::{collections::HashMap, ffi::c_void, sync::Arc};
 use std::mem::size_of;
 
 pub(super) mod signature;
@@ -56,10 +56,66 @@ unsafe extern "system" {
     fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
     fn GetActiveProcessorCount(group: u16) -> u32;
     fn GetTickCount64() -> u64;
+    fn GetProcessIoCounters(process: Handle, counters: *mut [u64;6]) -> i32;
     fn GetProcessTimes(process: Handle, creation: *mut FileTime, exit: *mut FileTime,
         kernel: *mut FileTime, user: *mut FileTime) -> i32;
     fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
     fn K32GetProcessMemoryInfo(process: Handle, counters: *mut ProcessMemoryEx, size: u32) -> i32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn EnumWindows(callback: unsafe extern "system" fn(Handle,isize)->i32, data:isize)->i32;
+    fn IsWindowVisible(hwnd:Handle)->i32;
+    fn GetWindow(hwnd:Handle,command:u32)->Handle;
+    fn GetWindowThreadProcessId(hwnd:Handle,pid:*mut u32)->u32;
+    fn GetWindowLongPtrW(hwnd:Handle,index:i32)->isize;
+    fn GetWindowTextW(hwnd:Handle,buffer:*mut u16,count:i32)->i32;
+}
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmGetWindowAttribute(hwnd:Handle,attribute:u32,value:*mut u32,size:u32)->i32;
+}
+/// One bounded enumeration of the current desktop; no messages to other apps.
+fn visible_windows()->Option<HashMap<ProcessKey,WindowInfo>> {
+    unsafe extern "system" fn visit(hwnd:Handle,data:isize)->i32 {
+        // SAFETY: EnumWindows runs synchronously with a live exclusive map.
+        let map=unsafe{&mut *(data as *mut HashMap<ProcessKey,WindowInfo>)};
+        if map.len()>=512 {return 0;}
+        let (mut pid,mut cloaked,mut title)=(0,0,[0u16;256]);
+        // SAFETY: live callback HWND, writable outputs, read-only window queries.
+        let n=unsafe {
+            if IsWindowVisible(hwnd)==0 || !GetWindow(hwnd,4).is_null()
+                || GetWindowLongPtrW(hwnd,-20)&0x80!=0
+                || (DwmGetWindowAttribute(hwnd,14,&mut cloaked,4)>=0 && cloaked!=0) {return 1;}
+            if GetWindowThreadProcessId(hwnd,&mut pid)==0 || pid==0 {return 1;}
+            GetWindowTextW(hwnd,title.as_mut_ptr(),title.len() as i32)
+        };
+        if n<=0 {return 1;}
+        // SAFETY: query-only access to the observed PID.
+        let Some(handle)=OwnedHandle::new(unsafe{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,pid)}) else{return 1;};
+        let (mut c,mut e,mut k,mut u)=(FileTime::default(),FileTime::default(),FileTime::default(),FileTime::default());
+        let mut verify=0;
+        // SAFETY: live query handle, initialized outputs, recheck HWND PID.
+        if unsafe{GetProcessTimes(handle.0,&mut c,&mut e,&mut k,&mut u)==0
+            || GetWindowThreadProcessId(hwnd,&mut verify)==0} || verify!=pid || c.ticks()==0 {return 1;}
+        let title=String::from_utf16_lossy(&title[..n as usize]);
+        if title.trim().is_empty(){return 1;}
+        map.entry(ProcessKey{pid,creation:c.ticks()}).and_modify(|w|w.count=w.count.saturating_add(1))
+            .or_insert_with(||WindowInfo{title:Arc::from(title),count:1});
+        1
+    }
+    let mut map=HashMap::new();
+    // SAFETY: synchronous enumeration; callback cannot outlive this map.
+    (unsafe{EnumWindows(visit,(&mut map as *mut HashMap<ProcessKey,WindowInfo>) as isize)}!=0).then_some(map)
+}
+fn category(pid:u32,image:Option<&str>,window:bool,enumerated:bool,root:Option<&str>)->ProcessCategory {
+    if matches!(pid,0|4) {return ProcessCategory::Windows;}
+    if window {return ProcessCategory::Application;}
+    let (Some(image),Some(root))=(image,root) else{return ProcessCategory::Unknown;};
+    let path=image.to_lowercase();
+    if path.starts_with(root) {return ProcessCategory::Windows;}
+    if enumerated {ProcessCategory::Background}else{ProcessCategory::Unknown}
 }
 
 #[link(name = "advapi32")]
@@ -97,8 +153,8 @@ fn memory() -> Option<Memory> {
     ok.then_some(Memory { total: m.total_phys, available: m.avail_phys })
 }
 #[derive(Default)]
-struct ProcessMetrics {identity_and_ticks:Option<(u64,u64)>,working_set:Option<u64>,private_bytes:Option<u64>,image:Option<Arc<str>>}
-fn process_metrics(pid: u32, images:Option<&mut ImagePaths>) -> ProcessMetrics {
+struct ProcessMetrics {identity_and_ticks:Option<(u64,u64)>,working_set:Option<u64>,private_bytes:Option<u64>,image:Option<Arc<str>>,io_bytes:Option<u64>}
+fn process_metrics(pid: u32, images:Option<&mut ImagePaths>,overview:bool) -> ProcessMetrics {
     // SAFETY: only query-limited access requested, no inheritance or write access.
     let Some(handle) = OwnedHandle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }) else {
         return ProcessMetrics::default();
@@ -115,7 +171,12 @@ fn process_metrics(pid: u32, images:Option<&mut ImagePaths>) -> ProcessMetrics {
         images.and_then(|cache| cache.entry(ProcessKey{pid,creation:creation.ticks()})
             .or_insert_with(||image_path(handle.0).map(Arc::from)).clone())
     } else {None};
-    ProcessMetrics {identity_and_ticks:ok_time.then(|| (creation.ticks(),kernel.ticks().saturating_add(user.ticks()))),
+    let mut io=[0u64;6];
+    // SAFETY: IO_COUNTERS consists of six consecutive unsigned 64-bit counters.
+    let io_bytes=if overview && unsafe{GetProcessIoCounters(handle.0,&mut io)}!=0 {
+        io[3].checked_add(io[4])
+    } else {None};
+    ProcessMetrics {io_bytes,identity_and_ticks:ok_time.then(|| (creation.ticks(),kernel.ticks().saturating_add(user.ticks()))),
         working_set:ok_mem.then_some(m.working_set as u64),private_bytes:ok_mem.then_some(m.private_usage as u64),image}
 }
 /// PROCESS_MEMORY_COUNTERS_EX and process CPU ticks for the current process.
@@ -140,7 +201,7 @@ pub(super) fn self_counters() -> Result<super::benchmark::Counters, String> {
     })
 }
 
-pub(super) fn collect(mut images:Option<&mut ImagePaths>) -> Result<RawSample, String> {
+pub(super) fn collect(mut images:Option<&mut ImagePaths>,overview:bool) -> Result<RawSample, String> {
     let ticks = system_ticks();
     let memory = memory();
     // SAFETY: value-only read-only system queries.
@@ -153,14 +214,18 @@ pub(super) fn collect(mut images:Option<&mut ImagePaths>) -> Result<RawSample, S
     // so zero initialization is valid; the API requires the size field.
     let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
     entry.size = size_of::<ProcessEntry>() as u32;
+    let windows=if overview {visible_windows()}else{None};
+    let root=if overview {windows_dir().map(|s|format!("{}\\",s.trim_end_matches('\\')).to_lowercase())}else{None};
     let mut processes = Vec::with_capacity(128);
     // SAFETY: valid snapshot and initialized output record with ABI size.
     let mut ok = unsafe { Process32FirstW(snapshot.0, &mut entry) };
     while ok != 0 {
         let len = entry.name.iter().position(|&x| x == 0).unwrap_or(entry.name.len());
-        let m=process_metrics(entry.pid,images.as_deref_mut());
+        let m=process_metrics(entry.pid,images.as_deref_mut(),overview);
+        let window=m.identity_and_ticks.and_then(|(creation,_)|windows.as_ref()?.get(&ProcessKey{pid:entry.pid,creation}).cloned());
+        let category=category(entry.pid,m.image.as_deref(),window.is_some(),windows.is_some(),root.as_deref());
         processes.push(RawProcess { pid: entry.pid, parent_pid:entry.parent_pid, name: String::from_utf16_lossy(&entry.name[..len]),
-            image:m.image, threads: entry.threads, identity_and_ticks:m.identity_and_ticks, working_set:m.working_set,private_bytes:m.private_bytes });
+            image:m.image, category,window,io_bytes:m.io_bytes, threads: entry.threads, identity_and_ticks:m.identity_and_ticks, working_set:m.working_set,private_bytes:m.private_bytes });
         // SAFETY: same valid snapshot and reusable record.
         ok = unsafe { Process32NextW(snapshot.0, &mut entry) };
     }
@@ -311,7 +376,7 @@ mod tests {
         let mut child=ChildGuard(child);
         let id=child.0.id();
         let process=(0..20).find_map(|_|{
-            let result=collect(None).ok()?.processes.into_iter().find(|r|r.pid==id && r.identity_and_ticks.is_some());
+            let result=collect(None,false).ok()?.processes.into_iter().find(|r|r.pid==id && r.identity_and_ticks.is_some());
             if result.is_none(){std::thread::sleep(Duration::from_millis(50));}
             result
         }).expect("observe the test child");

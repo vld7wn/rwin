@@ -1,10 +1,10 @@
 //! Testable filtering, ordering, and scrolling independent of Win32.
-use rwin_platform::monitor::{ProcessKey, ProcessRow};
+use rwin_platform::monitor::{ProcessCategory, ProcessKey, ProcessRow};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Sort { Name, Pid, Cpu, Memory, Threads, Parent, CpuTime, Private }
+pub enum Sort { Name, Pid, Cpu, Memory, Threads, Parent, CpuTime, Private, Io, Windows }
 
 #[derive(Clone,Copy,Debug,Eq,PartialEq,Default)]
 pub enum Tab { #[default] Processes, Performance, Details }
@@ -18,17 +18,17 @@ impl Tab {
     }
     pub fn is_list(self)->bool {self!=Self::Performance}
     pub fn accepts_sort(self,s:Sort)->bool {
-        match self {Self::Processes=>matches!(s,Sort::Name|Sort::Pid|Sort::Cpu|Sort::Memory|Sort::Threads),
+        match self {Self::Processes=>matches!(s,Sort::Name|Sort::Pid|Sort::Cpu|Sort::Memory|Sort::Threads|Sort::Io|Sort::Windows),
             Self::Details=>matches!(s,Sort::Name|Sort::Pid|Sort::Parent|Sort::Cpu|Sort::CpuTime|Sort::Memory|Sort::Private|Sort::Threads),
             Self::Performance=>false}
     }
 }
 
 #[derive(Clone,Copy,Debug,Eq,PartialEq,Default)]
-pub enum ProcessMode { #[default] List, Tree, Applications }
+pub enum ProcessMode { #[default] Overview, List, Tree, Applications }
 impl ProcessMode {
-    pub fn next(self)->Self {match self {Self::List=>Self::Tree,Self::Tree=>Self::Applications,Self::Applications=>Self::List}}
-    pub fn label(self)->&'static str {match self {Self::List=>"Список",Self::Tree=>"Дерево",Self::Applications=>"Приложения"}}
+    pub fn next(self)->Self {match self {Self::Overview=>Self::List,Self::List=>Self::Tree,Self::Tree=>Self::Applications,Self::Applications=>Self::Overview}}
+    pub fn label(self)->&'static str {match self {Self::Overview=>"Обзор",Self::List=>"Список",Self::Tree=>"Дерево",Self::Applications=>"Приложения"}}
 }
 
 /// Aggregate only complete counters: inaccessible/unsampled members are not zero.
@@ -39,6 +39,9 @@ pub struct GroupSummary {
     pub cpu:Option<f64>,
     pub working_set:Option<u64>,
     pub threads:u64,
+    pub io:Option<f64>,
+    pub windows:u32,
+    pub category:ProcessCategory,
 }
 struct Bucket {first:usize, rest:Vec<usize>, summary:Option<GroupSummary>}
 impl Bucket {
@@ -46,6 +49,9 @@ impl Bucket {
         self.rest.push(index);
         if let Some(g)=&mut self.summary {
             g.count+=1;
+            g.io=g.io.zip(row.io_bytes_per_sec).map(|(a,b)|a+b);
+            g.windows=g.windows.saturating_add(row.window.as_ref().map_or(0,|w|w.count));
+            g.category=g.category.min(row.category);
             g.cpu=g.cpu.zip(row.cpu).map(|(a,b)|a+b);
             g.working_set=g.working_set.zip(row.working_set).and_then(|(a,b)|a.checked_add(b));
             g.threads=g.threads.saturating_add(u64::from(row.threads));
@@ -64,6 +70,8 @@ pub struct View {
     collapsed: HashSet<(u32, u64)>,
     group_rows:Vec<Option<GroupSummary>>,
     expanded_groups:HashSet<Arc<str>>,
+    sections:HashMap<usize,(ProcessCategory,usize)>,
+    sectioned:bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -75,20 +83,21 @@ pub struct TreeRow {
 impl Default for View {
     fn default() -> Self {
         Self { sort: Sort::Memory, descending: true, query: String::new(), offset: 0, indices: Vec::new(), selected: None,
-            tree_rows: Vec::new(), collapsed: HashSet::new(),group_rows:Vec::new(),expanded_groups:HashSet::new() }
+            tree_rows: Vec::new(), collapsed: HashSet::new(),group_rows:Vec::new(),expanded_groups:HashSet::new(),sections:HashMap::new(),sectioned:false }
     }
 }
 impl View {
     pub fn choose_sort(&mut self, sort: Sort) {
         if self.sort == sort { self.descending = !self.descending; } else {
             self.sort = sort;
-            self.descending = matches!(sort, Sort::Cpu | Sort::Memory | Sort::Threads | Sort::Private | Sort::CpuTime);
+            self.descending = matches!(sort, Sort::Cpu | Sort::Memory | Sort::Threads | Sort::Private | Sort::CpuTime | Sort::Io | Sort::Windows);
         }
         self.offset = 0;
     }
     pub fn rebuild(&mut self, rows: &[ProcessRow], visible: usize) {
         self.tree_rows.clear();
         self.group_rows.clear();
+        self.sections.clear();self.sectioned=false;
         self.sort_rows(rows, true);
         self.finish_rebuild(rows, visible);
     }
@@ -102,7 +111,9 @@ impl View {
             let (a, b) = (&rows[a], &rows[b]);
             // Missing metrics remain last in either direction.
             let (order, directional) = match self.sort {
-                Sort::Name => (a.name.cmp(&b.name), true),
+                Sort::Name => (display_name(a).cmp(display_name(b)), true),
+                Sort::Io => optional_cmp(a.io_bytes_per_sec,b.io_bytes_per_sec,f64::total_cmp),
+                Sort::Windows => (a.window.as_ref().map_or(0,|w|w.count).cmp(&b.window.as_ref().map_or(0,|w|w.count)),true),
                 Sort::Pid => (a.pid.cmp(&b.pid), true),
                 Sort::Threads => (a.threads.cmp(&b.threads), true),
                 Sort::Parent => (a.parent_pid.cmp(&b.parent_pid),true),
@@ -117,7 +128,7 @@ impl View {
     }
     fn finish_rebuild(&mut self, rows: &[ProcessRow], visible: usize) {
         if let Some(key) = self.selected {
-            if !self.indices.iter().enumerate().any(|(pos,&i)| self.group_row(pos).is_none() && rows[i].key == Some(key)) {
+            if !self.indices.iter().enumerate().any(|(pos,&i)| !self.synthetic(pos) && rows[i].key == Some(key)) {
                 self.selected = None;
             }
         }
@@ -129,6 +140,7 @@ impl View {
     /// ambiguous links stay at root level. Sorting applies within sibling sets.
     pub fn rebuild_tree(&mut self, rows: &[ProcessRow], visible: usize) {
         self.group_rows.clear();
+        self.sections.clear();self.sectioned=false;
         self.sort_rows(rows, false);
         let by_pid: HashMap<u32, usize> = rows.iter().enumerate().map(|(i, r)| (r.pid, i)).collect();
         let mut parents = vec![None; rows.len()];
@@ -203,6 +215,13 @@ impl View {
     /// A header is a synthetic row, not a process target. Its aggregate is
     /// over all members even while searching for a participant by PID/name.
     pub fn rebuild_groups(&mut self, rows:&[ProcessRow], visible:usize) {
+        self.rebuild_buckets(rows,visible,false);
+    }
+    pub fn rebuild_sections(&mut self,rows:&[ProcessRow],visible:usize) {
+        self.rebuild_buckets(rows,visible,true);
+    }
+    fn rebuild_buckets(&mut self,rows:&[ProcessRow],visible:usize,sectioned:bool) {
+        self.sectioned=sectioned;self.sections.clear();
         self.sort_rows(rows,false);
         let mut by_image:HashMap<&str,usize>=HashMap::new();
         let mut buckets:Vec<Bucket>=Vec::new();
@@ -217,7 +236,7 @@ impl View {
                 by_image.insert(path.as_ref(),buckets.len());
             }
             let summary=image.map(|path|GroupSummary{image:Arc::clone(path),count:1,cpu:row.cpu,
-                working_set:row.working_set,threads:u64::from(row.threads)});
+                working_set:row.working_set,threads:u64::from(row.threads),io:row.io_bytes_per_sec,windows:row.window.as_ref().map_or(0,|w|w.count),category:row.category});
             buckets.push(Bucket{first:i,rest:Vec::new(),summary});
         }
         self.expanded_groups.retain(|path|by_image.get(path.as_ref()).is_some_and(|&j|!buckets[j].rest.is_empty()));
@@ -229,12 +248,21 @@ impl View {
             let cpu=|bucket:&Bucket,row:&ProcessRow|bucket.summary.as_ref().map_or(row.cpu,|g|g.cpu);
             let ram=|bucket:&Bucket,row:&ProcessRow|bucket.summary.as_ref().map_or(row.working_set,|g|g.working_set);
             let threads=|bucket:&Bucket,row:&ProcessRow|bucket.summary.as_ref().map_or(u64::from(row.threads),|g|g.threads);
+            let category=|bucket:&Bucket,row:&ProcessRow|bucket.summary.as_ref().map_or(row.category,|g|g.category);
+            if sectioned {
+                let order=category(a,ar).cmp(&category(b,br));
+                if order!=std::cmp::Ordering::Equal {return order;}
+            }
+            let io=|bucket:&Bucket,row:&ProcessRow|bucket.summary.as_ref().map_or(row.io_bytes_per_sec,|g|g.io);
+            let windows=|bucket:&Bucket,row:&ProcessRow|bucket.summary.as_ref().map_or(row.window.as_ref().map_or(0,|w|w.count),|g|g.windows);
             let (order,directional)=match self.sort {
+                Sort::Io=>optional_cmp(io(a,ar),io(b,br),f64::total_cmp),
+                Sort::Windows=>(windows(a,ar).cmp(&windows(b,br)),true),
                 Sort::Cpu=>optional_cmp(cpu(a,ar),cpu(b,br),f64::total_cmp),
                 Sort::Memory=>optional_cmp(ram(a,ar),ram(b,br),u64::cmp),
                 Sort::Threads=>(threads(a,ar).cmp(&threads(b,br)),true),
                 Sort::Pid=>optional_cmp((!group(a)).then_some(ar.pid),(!group(b)).then_some(br.pid),u32::cmp),
-                _=>(ar.name.cmp(&br.name),true),
+                _=>(display_name(ar).cmp(display_name(br)),true),
             };
             (if directional && self.descending {order.reverse()} else {order})
                 .then_with(||ar.pid.cmp(&br.pid))
@@ -242,9 +270,22 @@ impl View {
         self.indices.clear();self.tree_rows.clear();self.group_rows.clear();
         let q=self.query.to_lowercase();
         let filtering=!q.is_empty();
+        let mut last_section=None;
         for bucket in buckets {
             let members=std::iter::once(bucket.first).chain(bucket.rest.iter().copied());
             if !members.clone().any(|i|matches_query(&rows[i],&q)) {continue;}
+            if sectioned {
+                let cat=bucket.summary.as_ref().map_or(rows[bucket.first].category,|g|g.category);
+                if last_section.is_none_or(|(c,_)|c!=cat) {
+                    let pos=self.indices.len();
+                    self.sections.insert(pos,(cat,0));
+                    self.indices.push(bucket.first);
+                    self.tree_rows.push(TreeRow::default());
+                    self.group_rows.push(None);
+                    last_section=Some((cat,pos));
+                }
+                if let Some((_,pos))=last_section {self.sections.get_mut(&pos).unwrap().1+=1;}
+            }
             if let Some(summary)=bucket.summary.filter(|g|g.count>1) {
                 let expanded=filtering || self.expanded_groups.contains(summary.image.as_ref());
                 self.indices.push(bucket.first);
@@ -265,6 +306,8 @@ impl View {
         }
         self.finish_rebuild(rows,visible);
     }
+    pub fn section_row(&self,position:usize)->Option<(ProcessCategory,usize)> {self.sections.get(&position).copied()}
+    pub fn synthetic(&self,position:usize)->bool {self.sections.contains_key(&position)||self.group_row(position).is_some()}
     pub fn group_row(&self,position:usize)->Option<&GroupSummary> {
         self.group_rows.get(position).and_then(Option::as_ref)
     }
@@ -273,12 +316,12 @@ impl View {
         let Some(image)=self.group_row(self.offset.saturating_add(line)).map(|g|Arc::clone(&g.image)) else {return false;};
         if !self.expanded_groups.remove(image.as_ref()) {self.expanded_groups.insert(image);}
         self.selected=None;
-        self.rebuild_groups(rows,visible);
+        self.rebuild_buckets(rows,visible,self.sectioned);
         true
     }
     pub fn select_line(&mut self, line: usize, rows: &[ProcessRow]) {
         let position=self.offset.saturating_add(line);
-        if self.group_row(position).is_some(){self.selected=None;return;}
+        if self.synthetic(position){self.selected=None;return;}
         self.selected = self.indices.get(position)
             .and_then(|&i| rows.get(i)).and_then(|row| row.key);
     }
@@ -294,8 +337,11 @@ impl View {
         self.clamp(visible);
     }
 }
+pub fn display_name(row:&ProcessRow)->&str {
+    row.presentation.as_ref().and_then(|p|p.description.as_deref()).unwrap_or(&row.name)
+}
 fn matches_query(row: &ProcessRow, q: &str) -> bool {
-    q.is_empty() || row.name.to_lowercase().contains(q) || row.pid.to_string().contains(q)
+    q.is_empty() || row.name.to_lowercase().contains(q) || row.pid.to_string().contains(q) || display_name(row).to_lowercase().contains(q) || row.window.as_ref().is_some_and(|w|w.title.to_lowercase().contains(q))
 }
 fn optional_cmp<T>(a: Option<T>, b: Option<T>, cmp: impl Fn(&T, &T) -> std::cmp::Ordering) -> (std::cmp::Ordering, bool) {
     use std::cmp::Ordering;
@@ -346,7 +392,7 @@ pub fn frame_hit(width: i32, height: i32, x: i32, y: i32, maximized: bool) -> is
 mod tests {
     use super::*;
     fn row(pid: u32, cpu: Option<f64>) -> ProcessRow {
-        ProcessRow { pid, parent_pid:pid/2, name: format!("app{pid}"), image:None, threads: pid, cpu, working_set: cpu.map(|v| v as u64), private_bytes:cpu.map(|v|v as u64*2),cpu_ticks:cpu.map(|v|v as u64*100), key: Some(ProcessKey { pid, creation: 5 }) }
+        ProcessRow { pid, parent_pid:pid/2, name: format!("app{pid}"), image:None, category:ProcessCategory::Unknown,window:None,io_bytes_per_sec:None,presentation:None, threads: pid, cpu, working_set: cpu.map(|v| v as u64), private_bytes:cpu.map(|v|v as u64*2),cpu_ticks:cpu.map(|v|v as u64*100), key: Some(ProcessKey { pid, creation: 5 }) }
     }
     #[test]
     fn unavailable_metrics_last_and_filter_clamps_offset() {
@@ -411,7 +457,7 @@ mod tests {
     fn sorts_other_columns() {
         let data = [row(9, Some(10.0)), row(2, None)];
         let mut v = View::default();
-        for sort in [Sort::Name, Sort::Pid, Sort::Threads, Sort::Memory,Sort::Parent] {
+        for sort in [Sort::Name, Sort::Pid, Sort::Threads, Sort::Memory,Sort::Parent,Sort::Io,Sort::Windows] {
             v.choose_sort(sort);
             v.rebuild(&data, 2);
             assert_eq!(v.indices.len(), 2);
@@ -494,11 +540,40 @@ mod tests {
         v.rebuild(&data,10);assert!(v.group_row(0).is_none());
     }
     #[test]
+    fn overview_sections_remain_ordered_and_headers_are_not_targets() {
+        use ProcessCategory::*;
+        let mut data=[row(10,Some(1.0)),row(11,Some(2.0)),row(12,Some(90.0)),row(13,Some(7.0)),row(14,None)];
+        let image:Arc<str>=Arc::from(r"C:\Apps\app.exe");
+        data[0].category=Background;data[0].image=Some(Arc::clone(&image));
+        data[1].category=Application;data[1].image=Some(image);
+        data[1].window=Some(rwin_platform::monitor::WindowInfo{title:Arc::from("Editor title"),count:2});
+        data[0].io_bytes_per_sec=Some(10.0);data[1].io_bytes_per_sec=Some(20.0);
+        data[2].category=Background;data[3].category=Windows;
+        let mut v=View::default();v.rebuild_sections(&data,20);
+        assert_eq!(v.section_row(0),Some((Application,1)));
+        assert_eq!(v.section_row(2),Some((Background,1)));
+        assert_eq!(v.section_row(4),Some((Windows,1)));
+        assert_eq!(v.section_row(6),Some((Unknown,1)));
+        assert_eq!(v.group_row(1).unwrap().io,Some(30.0));
+        assert_eq!(v.group_row(1).unwrap().windows,2);
+        v.select_line(0,&data);assert!(v.selected.is_none());
+        v.select_line(1,&data);assert!(v.selected.is_none());
+        assert!(v.toggle_group_line(1,&data,20));assert_eq!(v.indices.len(),10);
+        v.select_line(2,&data);assert!(v.selected.is_some());
+        assert!(v.toggle_group_line(1,&data,20));
+        data[0].io_bytes_per_sec=None;
+        v.rebuild_sections(&data,20);assert_eq!(v.group_row(1).unwrap().io,None);
+        v.query="editor title".into();v.rebuild_sections(&data,20);
+        assert_eq!(v.indices.len(),3);
+        assert_eq!(data[v.indices[2]].pid,11);
+        v.rebuild(&data,20);assert!(v.section_row(0).is_none());
+    }
+    #[test]
     fn application_group_mode_cycles_and_no_guessing_from_names() {
         let mut v=View::default();let mut data=[row(20,Some(3.0)),row(21,Some(3.0))];
         data[1].name=data[0].name.clone();v.rebuild_groups(&data,8);
         assert_eq!(v.indices.len(),2);assert!(v.group_row(0).is_none());
-        assert_eq!(ProcessMode::List.next().next().next(),ProcessMode::List);
+        assert_eq!(ProcessMode::List.next().next().next().next(),ProcessMode::List);
         assert_eq!(ProcessMode::Applications.label(),"Приложения");
     }
 
