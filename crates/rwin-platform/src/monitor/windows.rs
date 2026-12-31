@@ -3,6 +3,7 @@
 use super::{ProcessCategory, WindowInfo, ImagePaths, Memory, ProcessKey, RawProcess, RawSample, SystemInfo, SystemTicks, process_action_allowed};
 use std::{collections::HashMap, ffi::c_void, sync::Arc};
 use std::mem::size_of;
+use std::time::{Duration,Instant};
 
 pub(super) mod signature;
 
@@ -109,6 +110,24 @@ fn visible_windows()->Option<HashMap<ProcessKey,WindowInfo>> {
     // SAFETY: synchronous enumeration; callback cannot outlive this map.
     (unsafe{EnumWindows(visit,(&mut map as *mut HashMap<ProcessKey,WindowInfo>) as isize)}!=0).then_some(map)
 }
+/// Window topology is slower-changing than CPU and memory. Avoid crawling
+/// the desktop twenty times a second in the 50-ms mode. Creation identity
+/// still gates every association with the fresh process snapshot.
+#[derive(Default)]
+pub(super) struct WindowInventory {
+    checked:Option<Instant>,
+    windows:Option<HashMap<ProcessKey,WindowInfo>>,
+    root:Option<String>,
+}
+impl WindowInventory {
+    fn refresh(&mut self){
+        if self.checked.is_none_or(|t|t.elapsed()>=Duration::from_millis(250)){
+            self.windows=visible_windows();
+            if self.root.is_none(){self.root=windows_dir().map(|s|format!("{}\\",s.trim_end_matches('\\')).to_lowercase());}
+            self.checked=Some(Instant::now());
+        }
+    }
+}
 fn category(pid:u32,image:Option<&str>,window:bool,enumerated:bool,root:Option<&str>)->ProcessCategory {
     if matches!(pid,0|4) {return ProcessCategory::Windows;}
     if window {return ProcessCategory::Application;}
@@ -201,7 +220,7 @@ pub(super) fn self_counters() -> Result<super::benchmark::Counters, String> {
     })
 }
 
-pub(super) fn collect(mut images:Option<&mut ImagePaths>,overview:bool) -> Result<RawSample, String> {
+pub(super) fn collect(mut images:Option<&mut ImagePaths>,inventory:Option<&mut WindowInventory>) -> Result<RawSample, String> {
     let ticks = system_ticks();
     let memory = memory();
     // SAFETY: value-only read-only system queries.
@@ -214,16 +233,18 @@ pub(super) fn collect(mut images:Option<&mut ImagePaths>,overview:bool) -> Resul
     // so zero initialization is valid; the API requires the size field.
     let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
     entry.size = size_of::<ProcessEntry>() as u32;
-    let windows=if overview {visible_windows()}else{None};
-    let root=if overview {windows_dir().map(|s|format!("{}\\",s.trim_end_matches('\\')).to_lowercase())}else{None};
+    let overview=inventory.is_some();
+    let (windows,root)=inventory.map_or((None,None),|i|{
+        i.refresh();(i.windows.as_ref(),i.root.as_deref())
+    });
     let mut processes = Vec::with_capacity(128);
     // SAFETY: valid snapshot and initialized output record with ABI size.
     let mut ok = unsafe { Process32FirstW(snapshot.0, &mut entry) };
     while ok != 0 {
         let len = entry.name.iter().position(|&x| x == 0).unwrap_or(entry.name.len());
         let m=process_metrics(entry.pid,images.as_deref_mut(),overview);
-        let window=m.identity_and_ticks.and_then(|(creation,_)|windows.as_ref()?.get(&ProcessKey{pid:entry.pid,creation}).cloned());
-        let category=category(entry.pid,m.image.as_deref(),window.is_some(),windows.is_some(),root.as_deref());
+        let window=m.identity_and_ticks.and_then(|(creation,_)|windows?.get(&ProcessKey{pid:entry.pid,creation}).cloned());
+        let category=category(entry.pid,m.image.as_deref(),window.is_some(),windows.is_some(),root);
         processes.push(RawProcess { pid: entry.pid, parent_pid:entry.parent_pid, name: String::from_utf16_lossy(&entry.name[..len]),
             image:m.image, category,window,io_bytes:m.io_bytes, threads: entry.threads, identity_and_ticks:m.identity_and_ticks, working_set:m.working_set,private_bytes:m.private_bytes });
         // SAFETY: same valid snapshot and reusable record.
@@ -376,7 +397,7 @@ mod tests {
         let mut child=ChildGuard(child);
         let id=child.0.id();
         let process=(0..20).find_map(|_|{
-            let result=collect(None,false).ok()?.processes.into_iter().find(|r|r.pid==id && r.identity_and_ticks.is_some());
+            let result=collect(None,None).ok()?.processes.into_iter().find(|r|r.pid==id && r.identity_and_ticks.is_some());
             if result.is_none(){std::thread::sleep(Duration::from_millis(50));}
             result
         }).expect("observe the test child");

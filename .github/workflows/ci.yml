@@ -51,7 +51,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($mode in @('--self-test', '--ui-smoke', '--benchmark-smoke')) {
+          foreach ($mode in @('--self-test', '--ui-smoke', '--benchmark-smoke', '--benchmark-smoke --fast')) {
             $p = Start-Process -FilePath "$PWD\target\release\rwin-taskmgr.exe" -ArgumentList $mode -PassThru
             if (-not $p.WaitForExit(30000)) {
               $p.Kill()
@@ -69,6 +69,46 @@ jobs:
             Start-Sleep -Seconds 2
             if ($p.HasExited) { throw 'Monitor exited before benchmark' }
             $json = & .\scripts\benchmark\measure-rwin.ps1 -Seconds 10 -SampleSeconds 2 -ProcessId $p.Id -Mode normal
+            $json | Write-Output
+            $data = $json | ConvertFrom-Json
+            if ($data.sample_count -lt 2 -or $data.working_set_mean_mib -le 0 -or $data.elapsed_seconds -lt 10) {
+              throw 'Invalid benchmark report'
+            }
+          } finally {
+            if (-not $p.HasExited) {
+              if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(5000)) { $p.Kill() }
+            }
+          }
+
+      - name: 50-ms fast overview benchmark
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$PWD\target\release\rwin-taskmgr.exe" -ArgumentList "--fast" -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            if ($p.HasExited) { throw 'Monitor exited before benchmark' }
+            $json = & .\scripts\benchmark\measure-rwin.ps1 -Seconds 10 -SampleSeconds 2 -ProcessId $p.Id -Mode fast
+            $json | Write-Output
+            $data = $json | ConvertFrom-Json
+            if ($data.sample_count -lt 2 -or $data.working_set_mean_mib -le 0 -or $data.elapsed_seconds -lt 10) {
+              throw 'Invalid benchmark report'
+            }
+          } finally {
+            if (-not $p.HasExited) {
+              if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(5000)) { $p.Kill() }
+            }
+          }
+
+      - name: 3-second eco overview benchmark
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$PWD\target\release\rwin-taskmgr.exe" -ArgumentList "--eco" -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            if ($p.HasExited) { throw 'Monitor exited before benchmark' }
+            $json = & .\scripts\benchmark\measure-rwin.ps1 -Seconds 10 -SampleSeconds 2 -ProcessId $p.Id -Mode eco
             $json | Write-Output
             $data = $json | ConvertFrom-Json
             if ($data.sample_count -lt 2 -or $data.working_set_mean_mib -le 0 -or $data.elapsed_seconds -lt 10) {
@@ -162,16 +202,16 @@ jobs:
           Copy-Item scripts/discovery/collect-baseline.ps1 dist
           Copy-Item scripts/benchmark/measure-rwin.ps1 dist
           @(
-            'RWin 0.9.0 preview; unsigned tools; sampling is read-only.'
+            'RWin 0.9.1 preview; unsigned tools; sampling is read-only.'
             'Open rwin-taskmgr.exe directly. Use PowerShell for rwin-diagnostics.exe status.'
-            'F2 theme, F3 Glass / Crystal / Solid, F4 economical polling (3 seconds).',
+            'F2 theme, F3 Glass / Crystal / Solid, F4 cycles 250 ms / 50 ms / 3 seconds. --fast and --eco select startup rate. Actual timer delivery depends on load.',
             'F5 or Test button: native 60-second CPU and memory benchmark. No PowerShell needed.',
             'F6 cycles Processes / Performance / Details; tabs are also clickable.',
             'F8 cycles Overview / List / Tree / Applications in Processes; click + or - to expand/collapse. Group memory is summed working set, not unique RAM.',
             'Glass and Crystal use true tinted per-pixel transparency (Clear). F7 switches to optional Desktop Acrylic blur; Clear does not blur. Windows may supply a solid DWM fallback.',
             'Overview: current desktop window counts, read/write I/O rate (not disk/network), file descriptions and resource icons. --list bypasses overview overhead.',
             'Categories are presentation only, not a trust verdict. Group memory may include shared pages.',
-            'F9 toggles locally verified Windows file signatures. No shield = unknown, NOT malware. --no-signatures disables at startup.',
+            'F9 toggles local Windows authenticity checks; completed results appear independently of metric polling. No shield = unknown, NOT malware. --no-signatures disables at startup.',
             'Authenticode is checked offline with cached revocation data. The shield concerns the on-disk file, not live process memory.',
             'No screen capture and no changes to Windows settings.' ,
             'Keep mode and geometry unchanged until finished. Mean/max memory is sampled.'
@@ -190,7 +230,7 @@ jobs:
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: rwin-v0.9.0-windows-x64
+          name: rwin-v0.9.1-windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 7

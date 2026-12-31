@@ -4,7 +4,7 @@ param(
     [ValidateRange(10,300)][int]$Seconds = 60,
     [ValidateRange(1,10)][int]$SampleSeconds = 5,
     [int]$ProcessId = 0,
-    [ValidateSet('normal','eco','minimized','unspecified')][string]$Mode = 'unspecified'
+    [ValidateSet('normal','fast','eco','minimized','unspecified')][string]$Mode = 'unspecified'
 )
 $ErrorActionPreference = 'Stop'
 if ($ProcessId -eq 0) {

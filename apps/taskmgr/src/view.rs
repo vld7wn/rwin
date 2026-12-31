@@ -6,6 +6,16 @@ use std::sync::Arc;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sort { Name, Pid, Cpu, Memory, Threads, Parent, CpuTime, Private, Io, Windows }
 
+/// Three user-selectable sampling intervals; fast is opt-in to preserve
+/// the low-resource default. History samples are independent of UI speed.
+#[derive(Clone,Copy,Debug,Eq,PartialEq,Default)]
+pub enum PollRate { #[default] Balanced, Fast, Eco }
+impl PollRate {
+    pub fn next(self)->Self {match self {Self::Balanced=>Self::Fast,Self::Fast=>Self::Eco,Self::Eco=>Self::Balanced}}
+    pub fn interval_ms(self)->u32 {match self {Self::Balanced=>250,Self::Fast=>50,Self::Eco=>3000}}
+    pub fn history_ms(self)->u64 {if self==Self::Eco{3000}else{1000}}
+    pub fn label(self)->&'static str {match self {Self::Balanced=>"250 мс",Self::Fast=>"50 мс",Self::Eco=>"Эко 3с"}}
+}
 #[derive(Clone,Copy,Debug,Eq,PartialEq,Default)]
 pub enum Tab { #[default] Processes, Performance, Details }
 impl Tab {
@@ -393,6 +403,16 @@ mod tests {
     use super::*;
     fn row(pid: u32, cpu: Option<f64>) -> ProcessRow {
         ProcessRow { pid, parent_pid:pid/2, name: format!("app{pid}"), image:None, category:ProcessCategory::Unknown,window:None,io_bytes_per_sec:None,presentation:None, threads: pid, cpu, working_set: cpu.map(|v| v as u64), private_bytes:cpu.map(|v|v as u64*2),cpu_ticks:cpu.map(|v|v as u64*100), key: Some(ProcessKey { pid, creation: 5 }) }
+    }
+    #[test]
+    fn fast_polling_has_independent_history_interval() {
+        let normal=PollRate::default();
+        assert_eq!((normal.interval_ms(),normal.history_ms(),normal.label()),(250,1000,"250 мс"));
+        let fast=normal.next();
+        assert_eq!((fast.interval_ms(),fast.history_ms(),fast.label()),(50,1000,"50 мс"));
+        let eco=fast.next();
+        assert_eq!((eco.interval_ms(),eco.history_ms()),(3000,3000));
+        assert_eq!(eco.next(),normal);
     }
     #[test]
     fn unavailable_metrics_last_and_filter_clamps_offset() {

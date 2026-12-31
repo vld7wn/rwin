@@ -119,6 +119,8 @@ pub struct Sampler {
     previous_uptime: Option<u64>,
     #[cfg(windows)]
     image_paths: ImagePaths,
+    #[cfg(windows)]
+    window_inventory: windows::WindowInventory,
 }
 
 impl Sampler {
@@ -127,7 +129,7 @@ impl Sampler {
         self.previous_uptime = None;
         self.previous_processes.clear();
         #[cfg(windows)]
-        self.image_paths.clear();
+        {self.image_paths.clear();self.window_inventory=windows::WindowInventory::default();}
     }
 
     pub fn ingest(&mut self, raw: RawSample) -> Snapshot {
@@ -175,7 +177,8 @@ impl Sampler {
     pub fn sample_with_options(&mut self, enabled:bool, overview:bool) -> Result<Snapshot, String> {
         let enabled=enabled||overview;
         if !enabled { self.image_paths.clear(); }
-        let raw=windows::collect(enabled.then_some(&mut self.image_paths),overview)?;
+        if !overview {self.window_inventory=windows::WindowInventory::default();}
+        let raw=windows::collect(enabled.then_some(&mut self.image_paths),overview.then_some(&mut self.window_inventory))?;
         let snapshot=self.ingest(raw);
         if enabled {
             // Retain only identities from this complete snapshot. PID reuse

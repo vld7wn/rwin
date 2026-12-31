@@ -1,7 +1,7 @@
 //! Bounded, asynchronous executable descriptions and small resource icons.
 //! Metadata is presentation only, never evidence of trust.
 use super::{Handle, glass_host};
-use rwin_platform::monitor::{Presentation,ProcessRow};
+use rwin_platform::monitor::{Presentation,ProcessRow,signatures::Notify};
 use std::{collections::HashMap, ffi::c_void, ptr::null_mut, sync::{Arc,mpsc}, time::{Duration,Instant}};
 
 #[link(name="kernel32")]
@@ -103,12 +103,17 @@ type Batch=Vec<(Arc<str>,Arc<Presentation>)>;
 pub(super) struct Metadata {
     cache:HashMap<Arc<str>,(Instant,Arc<Presentation>)>,
     pending:Option<mpsc::Receiver<Batch>>,
+    notify:Option<Notify>,
 }
 impl Metadata {
-    pub(super) fn apply(&mut self,rows:&mut [ProcessRow]){
+    pub(super) fn set_notify(&mut self,notify:Notify){self.notify=Some(notify);}
+    /// Poll only on a worker wakeup, a real sample, or direct user interaction.
+    pub(super) fn poll(&mut self)->bool{
+        let mut changed=false;
         if let Some(rx)=&self.pending {
             match rx.try_recv(){
                 Ok(batch)=>{
+                    changed=!batch.is_empty();
                     self.pending=None;
                     for (path,value) in batch {
                         if self.cache.len()>=128 {
@@ -124,7 +129,11 @@ impl Metadata {
             }
         }
         let now=Instant::now();
+        let count=self.cache.len();
         self.cache.retain(|_,(when,_)|now.duration_since(*when)<Duration::from_secs(300));
+        changed || count!=self.cache.len()
+    }
+    pub(super) fn apply(&self,rows:&mut [ProcessRow]){
         for row in rows {
             row.presentation=row.image.as_ref().and_then(|p|self.cache.get(p)).map(|(_,m)|Arc::clone(m));
         }
@@ -138,14 +147,27 @@ impl Metadata {
         }
         if missing.is_empty(){return;}
         let (tx,rx)=mpsc::channel();
+        let notify=self.notify.clone();
         if std::thread::Builder::new().name("rwin-metadata".into()).stack_size(256*1024).spawn(move||{
             let result=missing.into_iter().map(|p|{let data=Arc::new(load(&p));(p,data)}).collect();
-            let _=tx.send(result);
+            if tx.send(result).is_ok(){if let Some(notify)=notify{notify();}}
         }).is_ok(){self.pending=Some(rx);}
     }
 }
 #[cfg(test)]
 mod tests{
+    #[test]
+    fn metadata_completion_notifies_without_sampling(){
+        use super::*;
+        let path:Arc<str>=Arc::from(format!("{}\\System32\\cmd.exe",std::env::var("SystemRoot").expect("Windows directory")));
+        let mut m=Metadata::default();
+        let (tx,rx)=mpsc::channel();
+        m.set_notify(Arc::new(move||{let _=tx.send(());}));
+        m.request(std::iter::once(&path));
+        rx.recv_timeout(Duration::from_secs(10)).expect("metadata completion notification");
+        assert!(m.poll());
+        assert!(m.cache.contains_key(&path));
+    }
     #[test]
     fn native_system_resource_metadata(){
         let path=format!("{}\\System32\\cmd.exe",std::env::var("SystemRoot").expect("Windows directory"));

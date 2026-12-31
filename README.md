@@ -5,7 +5,7 @@ The target is direct, verified, reversible replacement of agreed Windows
 user-facing components on Home and Pro, with an original Liquid Glass design
 system. It is not a kernel replacement or an overlay on stock Explorer.
 
-**Current state: v0.9.0 preview, not a Windows shell or installer.** The workspace
+**Current state: v0.9.1 preview, not a Windows shell or installer.** The workspace
 contains read-only host diagnostics, a module dependency model, original visual
 tokens, a native process monitor with explicit guarded process control, and an integration review gate. No system replacement or configuration changes are implemented.
 
@@ -21,6 +21,7 @@ tokens, a native process monitor with explicit guarded process control, and an i
 - [Clear glass and independent window chrome v0.5.1 ADR](docs/adr/0006-clear-glass.md)
 - [Process tree v0.6.0 ADR](docs/adr/0007-process-tree.md)
 - [Executable groups v0.7.0 ADR](docs/adr/0008-application-groups.md)
+- [Responsive polling and verification v0.9.1 ADR](docs/adr/0011-responsive-polling.md)
 - [Native Processes overview v0.9.0 ADR](docs/adr/0010-process-overview.md)
 - [Windows file signature indicators v0.8.0 ADR](docs/adr/0009-signature-indicators.md)
 
@@ -55,8 +56,13 @@ Windows integration gates remain mandatory.
 Open `rwin-taskmgr.exe` directly on Windows x64. No web runtime or
 third-party UI framework; the reusable glass backdrop uses a bounded scene
 cache, with no desktop capture or continuous animation. Process and memory
-metrics are sampled via documented Win32 query APIs once per second
-(three seconds in eco mode). Sampling stops while minimized. The list
+metrics are sampled via documented Win32 query APIs with three requested
+intervals: 250 ms (default), 50 ms (fast), or three seconds (eco). F4 cycles
+the rates; `--fast` and `--eco` select them at launch. Timer delivery depends
+on OS scheduling; actual intervals are not guaranteed. CPU and read/write I/O
+are measured from real counters, not interpolated. Window topology is
+refreshed at most once per 250 ms to reduce load. History remains sampled at
+approximately one second (three seconds in eco). Sampling stops while minimized. The list
 supports column sorting, text/PID filtering, scrolling, light/dark and
 three material profiles (Glass, Crystal and Solid), a custom resizable caption, and bounded CPU/memory histories. Glass and Crystal use real per-pixel translucent cold-blue glass by default (Clear), with thin borders, rounded corners and a single custom caption. F7 requests documented Desktop Acrylic (DWM blur); Windows or a VM may return an opaque material. If the request fails, Clear is attempted. Clear itself does not blur or refract the desktop. No screen capture or continuous animation. The material cache is bounded at 640 × 420 × 4 bytes; Clear uses one full-size 32-bit DIB (up to 4,194,304 pixels) and a 64-row glyph mask; DWM uses the smaller striped surface. If presentation fails or exceeds the allocation cap, the opaque renderer is used. The footer displays the monitor's own working set
 and CPU share. CPU values require two samples; inaccessible values are not
@@ -65,7 +71,7 @@ treated as zero. Working set includes shared pages and is not private memory.
 
 **Process tree (F8):** on the Processes tab, cycle Overview / List / Tree / Applications or click the visible mode control. Click +/− to expand or collapse a parent. Sorting applies to siblings; filtering keeps ancestors visible and temporarily expands matching paths. Relationships require verified creation identities and an older parent. Tree metrics remain individual. Applications groups only identical verified executable paths, displays the sum of all members' CPU, working-set memory and threads, and leaves incomplete metrics unknown. Summed working sets may double-count shared pages. Groups are initially collapsed; synthetic group headers are never process-action targets. This is executable grouping, not a package/app-family classifier or signature validation. The Details tab remains flat.
 
-**Windows file signature indicator (F9):** a small shield below a real process row appears only after local Authenticode verification of its executable on disk. RWin requires a canonical Windows-directory path, the Windows publisher certificate and Microsoft root public key, and a successful embedded or catalog signature verification with cache-only revocation checking. Missing APIs, inaccessible files, unverified identities, missing or inconclusive revocation data, and other signers never produce a shield. No process memory is attested; a shield is neither a malware verdict nor permission to terminate. The worker checks visible rows asynchronously, one request per poll, and uses bounded expiring caches. F9 toggles display and scheduling; `--no-signatures` disables the worker at launch. Synthetic application group headers never carry a shield.
+**Windows file signature indicator (F9):** a small shield below a real process row appears only after local Authenticode verification of its executable on disk. RWin requires a canonical Windows-directory path, the Windows publisher certificate and Microsoft root public key, and a successful embedded or catalog signature verification with cache-only revocation checking. Missing APIs, inaccessible files, unverified identities, missing or inconclusive revocation data, and other signers never produce a shield. No process memory is attested; a shield is neither a malware verdict nor permission to terminate. The worker checks visible rows asynchronously, one outstanding request at a time; each completed result posts a coalesced window notification and immediately schedules the next visible job, independent of the metric timer. Metadata completion also wakes the window. Bounded expiring caches remain in use. F9 toggles display and scheduling; `--no-signatures` disables the worker at launch. Synthetic application group headers never carry a shield.
 
 The prototype is unsigned; browser or SmartScreen reputation warnings may
 still occur. Use the published CI artifact and compare its checksums.
@@ -115,7 +121,7 @@ RWin — самостоятельная системная среда для Win
 единый оригинальный дизайн Liquid Glass и прямая, проверяемая, обратимая
 системная интеграция согласно ТЗ. Ядро Windows и защитные механизмы сохраняются.
 
-Текущая версия — v0.9.0 preview, **не готовая оболочка и не установщик**.
+Текущая версия — v0.9.1 preview, **не готовая оболочка и не установщик**.
 Четыре библиотеки и диагностическое приложение собираются на Fedora без
 сторонних Cargo-зависимостей; команды выше подходят для локальной проверки.
 `status` читает сведения об окружении, `modules` показывает каталог модулей,
@@ -124,8 +130,7 @@ RWin — самостоятельная системная среда для Win
 
 `rwin-taskmgr.exe` — первое нативное окно: монитор процессов, показатели ЦП
 и оперативной памяти, графики истории, собственная рамка, сортировка,
-фильтр, прокрутка, темы и три режима стеклянного материала. F2 — тема, F3 — Glass / Crystal / Solid, F4 — экономичный опрос
-раз в три секунды. При сворачивании опрос приостанавливается. Цель: не
+фильтр, прокрутка, темы и три режима стеклянного материала. F2 — тема, F3 — Glass / Crystal / Solid, F4 переключает интервалы запроса: 250 мс (баланс), 50 мс (быстрый режим) и 3 с (экономичный). `--fast` и `--eco` выбирают режим запуска. Реальная частота зависит от планировщика Windows; топология окон обновляется не чаще одного раза в 250 мс, история — примерно раз в секунду (в Эко — раз в три секунды). При сворачивании опрос приостанавливается. Цель: не
 более 20 МиБ рабочего набора и менее 1% ЦП в экономичном режиме;
 в v0.3.0 на модифицированной Windows 11 Pro пользователь получил 0,285% ЦП,
 16,79 МиБ среднего и 16,84 МиБ максимального измеренного рабочего набора.
@@ -159,7 +164,7 @@ Authenticode-подпись файла Windows на диске (встроенн
 Отсутствие щита не означает вредоносность; завершение защищённых процессов
 по-прежнему запрещено. F9 включает/выключает проверки строк и двухстрочный
 режим; `--no-signatures` отключает запуск фоновой проверки. Кэш ограничен,
-результаты устаревают через 180 секунд; проверяются только видимые строки.
+результаты устаревают через 180 секунд; проверяются только видимые строки. С v0.9.1 подлинность обновляется по событию завершения проверки, а не по таймеру показателей, и сразу запускается следующая проверка. Время самой криптографической проверки зависит от файла, диска и локальной базы доверия.
 Группировка по пути сама по себе не является доказательством доверия.
 Раздел «Подробности» остаётся плоским списком.
 Графики производительности показывают ЦП и память, подробности — PID, PPID,

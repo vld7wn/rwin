@@ -5,16 +5,17 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
+use std::sync::{Arc,atomic::{AtomicUsize,AtomicBool,Ordering}};
 use rwin_platform::monitor::benchmark::{Benchmark, Report, self_counters};
 use rwin_platform::monitor::{Sampler, Snapshot, process_action_allowed, terminate_selected};
-use rwin_platform::monitor::signatures::SignatureMonitor;
+use rwin_platform::monitor::signatures::{SignatureMonitor,Notify};
 use rwin_ui::{Color, Motion, Quality, Theme, ThemeMode};
 use rwin_ui::glass::{GlassFrame, Panel};
 use rwin_ui::history::{HISTORY_LEN, History};
 mod glass_host;
 mod metadata;
 use glass_host::{Canvas,Surface};
-use crate::view::{ProcessMode,Tab,Caption, CAPTION_HEIGHT, CAPTION_BUTTON_WIDTH, Sort, View, display_name, caption_button, frame_hit};
+use crate::view::{PollRate,ProcessMode,Tab,Caption, CAPTION_HEIGHT, CAPTION_BUTTON_WIDTH, Sort, View, display_name, caption_button, frame_hit};
 
 type Handle = *mut c_void;
 type Wparam = usize;
@@ -125,6 +126,7 @@ const WM_DESTROY: u32 = 0x0002;
 const WM_SIZE: u32 = 0x0005;
 const WM_PAINT: u32 = 0x000f;
 const WM_CLEAR_PAINT:u32=0x8001;
+const WM_ENRICHMENT:u32=0x8002;
 const WM_CLOSE: u32 = 0x0010;
 const WM_ERASEBKGND: u32 = 0x0014;
 const WM_GETMINMAXINFO: u32 = 0x0024;
@@ -167,12 +169,32 @@ impl Fonts {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action { Caption(Caption), Terminate, Benchmark }
 
+/// One coalesced completion message for both asynchronous workers. No
+/// heap-owned message payload, timer, or synchronous cross-thread call.
+#[derive(Default)]
+struct WorkerWake { hwnd:AtomicUsize, queued:AtomicBool }
+impl WorkerWake {
+    fn notifier(self:&Arc<Self>)->Notify {
+        let wake=Arc::clone(self);
+        Arc::new(move||{
+            let hwnd=wake.hwnd.load(Ordering::Acquire);
+            if hwnd!=0 && !wake.queued.swap(true,Ordering::AcqRel) {
+                // SAFETY: HWND token belongs to this single-window instance;
+                // posting carries no pointer payload and never blocks on the UI.
+                if unsafe{PostMessageW(hwnd as Handle,WM_ENRICHMENT,0,0)}==0 {
+                    wake.queued.store(false,Ordering::Release);
+                }
+            }
+        })
+    }
+}
 struct Measurement { started: Instant, duration: Duration, counters: Benchmark }
 
 struct State {
     sampler: Sampler,
     signatures:SignatureMonitor,
     metadata:metadata::Metadata,
+    wake:Arc<WorkerWake>,
     show_signatures:bool,
     snapshot: Snapshot,
     view: View,
@@ -188,7 +210,8 @@ struct State {
     frame: Option<(i32, i32, GlassFrame)>,
     fonts: Fonts,
     timer_running: bool,
-    eco: bool,
+    poll_rate: PollRate,
+    last_history:Option<Instant>,
     width: i32,
     height: i32,
     error: Option<String>,
@@ -207,9 +230,9 @@ struct State {
 }
 impl State {
     fn new() -> Self {
-        Self { sampler: Sampler::default(), signatures:SignatureMonitor::default(),metadata:metadata::Metadata::default(), show_signatures:true, snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,process_mode:ProcessMode::Overview,acrylic:false,clear:false,prefer_blur:false,presented:false,clear_pending:Cell::new(false),surface:None,
+        Self { sampler: Sampler::default(), signatures:SignatureMonitor::default(),metadata:metadata::Metadata::default(),wake:Arc::new(WorkerWake::default()), show_signatures:true, snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,process_mode:ProcessMode::Overview,acrylic:false,clear:false,prefer_blur:false,presented:false,clear_pending:Cell::new(false),surface:None,
             theme: Theme::new(ThemeMode::Dark, Quality::Balanced, Motion::Reduced), frame: None,
-            fonts: Fonts::new(), timer_running: false, eco: false, width: 900, height: 640,
+            fonts: Fonts::new(), timer_running: false, poll_rate:PollRate::default(),last_history:None, width: 900, height: 640,
             error: None, pending_surrogate: None, wheel_remainder: 0,
             cpu_history: History::default(), memory_history: History::default(),
             resizing: false, maximized: false, pressed: None, action_status: None, confirming: false,
@@ -221,9 +244,10 @@ impl State {
     fn row_height(&self)->i32 {if self.show_signatures {SIGNATURE_ROW_HEIGHT}else{ROW_HEIGHT}}
     fn visible(&self) -> usize { ((self.height - FOOTER - self.rows_y()).max(0) / self.row_height()) as usize }
     fn toggle_signatures(&mut self){
-        self.cancel_benchmark("изменён режим проверки подписей");
+        self.cancel_benchmark("изменён режим проверки подлинности");
         self.show_signatures = !self.show_signatures;
         self.refresh_view();
+        self.enrich();
     }
     fn configure_glass(&mut self,hwnd:Handle) {
         let requested=self.theme.quality!=Quality::Solid;
@@ -280,38 +304,62 @@ impl State {
     fn tree_control(&self)->Rect {
         Rect::new(self.width-420,self.table_y()+7,self.width-265,self.header_y()-4)
     }
+    fn bind_workers(&mut self,hwnd:Handle){
+        self.wake.hwnd.store(hwnd as usize,Ordering::Release);
+        let notify=self.wake.notifier();
+        self.signatures.set_notify(notify.clone());
+        self.metadata.set_notify(notify);
+    }
+    fn clear_history(&mut self){
+        self.cpu_history.clear();self.memory_history.clear();self.last_history=None;
+    }
+    fn history_tick(&mut self,cpu:Option<f64>,memory:Option<f64>){
+        let now=Instant::now();
+        if self.last_history.is_none_or(|last|now.duration_since(last)>=Duration::from_millis(self.poll_rate.history_ms())){
+            self.cpu_history.push(cpu);self.memory_history.push(memory);self.last_history=Some(now);
+        }
+    }
     fn refresh(&mut self) {
         let images=self.application_groups();
         let overview=self.overview();
+        self.metadata.poll();
         match self.sampler.sample_with_options(images,overview) {
             Ok(mut data) => {
                 if overview {self.metadata.apply(&mut data.processes);}
-                self.cpu_history.push(data.cpu);
-                self.memory_history.push(data.memory.and_then(|m| m.percent()));
+                self.history_tick(data.cpu,data.memory.and_then(|m|m.percent()));
                 self.snapshot = data;
                 self.error = None;
             }
             Err(err) => {
                 self.sampler.reset();
-                self.cpu_history.push(None);
-                self.memory_history.push(None);
+                self.history_tick(None,None);
                 self.error = Some(err);
             }
         }
         self.refresh_view();
-        if overview && self.error.is_none(){
+        self.enrich();
+    }
+    /// Drain ready results and schedule the next visible job immediately,
+    /// without re-sampling processes or waiting for the resource timer.
+    fn enrich(&mut self)->bool {
+        let active=self.timer_running && !self.resizing && self.error.is_none();
+        let mut changed=false;
+        if self.metadata.poll() && self.overview(){
+            self.metadata.apply(&mut self.snapshot.processes);
+            self.refresh_view();
+            changed=true;
+        }
+        if active && self.overview(){
             self.metadata.request(self.view.indices.iter().enumerate().skip(self.view.offset).take(self.visible())
                 .filter(|(pos,_)|self.view.section_row(*pos).is_none())
                 .filter_map(|(_,index)|self.snapshot.processes[*index].image.as_ref()));
         }
-        // Request only visible real rows. Synthetic group headers must never
-        // inherit an arbitrary member's badge. One bounded asynchronous job.
-        if self.show_signatures && self.tab.is_list() && self.error.is_none(){
-            let visible=self.view.indices.iter().enumerate().skip(self.view.offset).take(self.visible())
-                .filter(|(pos,_)|!self.view.synthetic(*pos))
-                .filter_map(|(_,index)|self.snapshot.processes[*index].key);
-            self.signatures.tick(&self.snapshot,visible);
-        }
+        let count=if active && self.show_signatures && self.tab.is_list(){self.visible()}else{0};
+        let visible=self.view.indices.iter().enumerate().skip(self.view.offset).take(count)
+            .filter(|(pos,_)|!self.view.synthetic(*pos))
+            .filter_map(|(_,index)|self.snapshot.processes[*index].key);
+        changed|=self.signatures.tick(&self.snapshot,visible);
+        changed
     }
     fn invalidate(&self, hwnd: Handle) {
         // A layered window owns its presentation: do not rely on Windows
@@ -329,7 +377,8 @@ impl State {
     fn start_timer(&mut self, hwnd: Handle) {
         if !self.timer_running {
             // SAFETY: window is on its owning thread; NULL callback posts WM_TIMER.
-            self.timer_running = unsafe { SetTimer(hwnd, TIMER, if self.eco { 3000 } else { 1000 }, null_mut()) != 0 };
+            self.timer_running = unsafe { SetTimer(hwnd, TIMER, self.poll_rate.interval_ms(), null_mut()) != 0 };
+            self.enrich();
         }
     }
     fn stop_timer(&mut self, hwnd: Handle) {
@@ -373,7 +422,7 @@ impl State {
             Some(report) if elapsed >= test.duration => {
                 self.benchmark_note = Some(format!("Тест {:.1} с · {} · {} · {}/{} · {}",
                     report.elapsed.as_secs_f64(), report.samples,
-                    if self.eco {"Эко"} else {"1 с"}, self.material_name(),
+                    self.poll_rate.label(), self.material_name(),
                     self.backend_name(),if self.tab==Tab::Processes {self.process_mode.label()} else {self.tab.label()}));
                 self.benchmark_report = Some(report);
                 self.measurement = None;
@@ -385,13 +434,12 @@ impl State {
     fn material_name(&self) -> &'static str {
         match self.theme.quality { Quality::Solid => "Solid", Quality::Balanced => "Glass", Quality::High => "Crystal" }
     }
-    fn toggle_eco(&mut self, hwnd: Handle) {
+    fn toggle_poll_rate(&mut self, hwnd: Handle) {
         self.cancel_benchmark("изменён интервал опроса");
         let was_running = self.timer_running;
         self.stop_timer(hwnd);
-        self.eco = !self.eco;
-        self.cpu_history.clear();
-        self.memory_history.clear();
+        self.poll_rate=self.poll_rate.next();
+        self.clear_history();
         if was_running { self.start_timer(hwnd); }
     }
     fn toggle_theme(&mut self,hwnd:Handle) {
@@ -491,7 +539,7 @@ impl State {
         }
         if (CAPTION_HEIGHT..74).contains(&y) {
             let right = self.width - MARGIN;
-            if x >= right - 90 { self.toggle_eco(hwnd); }
+            if x >= right - 90 { self.toggle_poll_rate(hwnd); }
             else if x >= right - 184 { self.toggle_material(hwnd); }
             else if x >= right - 270 { self.toggle_theme(hwnd); }
         } else if self.tab.is_list() && (self.header_y()..self.rows_y()).contains(&y) {
@@ -526,7 +574,7 @@ impl State {
     }
     fn paint(&mut self, hwnd:Handle, dc: Handle, w: i32, h: i32) {
         if w <= 0 || h <= 0 { return; }
-        if self.width != w || self.height != h { self.cancel_benchmark("изменён размер окна"); self.width = w; self.height = h; self.refresh_view(); }
+        if self.width != w || self.height != h { self.cancel_benchmark("изменён размер окна"); self.width = w; self.height = h; self.refresh_view(); self.enrich(); }
         let panels = self.panels();
         if self.frame.is_none() || (!self.resizing && self.frame.as_ref().is_some_and(|(a,b,_)| *a != w || *b != h)) {
             let frame=if self.clear {GlassFrame::render_clear(w as u32,h as u32,&panels,self.theme,self.maximized)}
@@ -621,7 +669,7 @@ impl State {
         text(dc,Rect::new(right-270,CAPTION_HEIGHT,right-184,74),"Тема F2",normal,palette.secondary_text,true);
         let material = format!("{} F3", self.material_name());
         text(dc,Rect::new(right-184,CAPTION_HEIGHT,right-90,74),&material,normal,palette.secondary_text,true);
-        text(dc,Rect::new(right-90,CAPTION_HEIGHT,right,74),if self.eco {"Эко 3с F4"} else {"1с F4"},normal,palette.accent,true);
+        text(dc,Rect::new(right-90,CAPTION_HEIGHT,right,74),&format!("{} F4",self.poll_rate.label()),normal,palette.accent,true);
         if self.tab==Tab::Processes {
         let cpu = self.snapshot.cpu.map_or("—".into(), |v| format!("{v:.1}%"));
         let mem = self.snapshot.memory.map_or("—".into(), |m| format!("{:.1} / {:.1} ГиБ", m.used() as f64/1073741824.0, m.total as f64/1073741824.0));
@@ -737,7 +785,7 @@ impl State {
             if verified && columns[1]-name_x>=15 {
                 let color=if self.theme.mode==ThemeMode::Dark {Color(143,222,193)}else{Color(19,111,85)};
                 shield(dc,name_x+5,y+28,color);
-                text(dc,Rect::new(name_x+15,y+20,columns[1]-5,y+row_height),"Подпись Windows · лок.",&self.fonts.small,color,false);
+                text(dc,Rect::new(name_x+15,y+20,columns[1]-5,y+row_height),"Подлинность: Windows · лок.",&self.fonts.small,color,false);
             }
         }
         let total=self.view.indices.len();
@@ -772,7 +820,7 @@ impl State {
             format!("ЦП {:.3}% · RAM ср/макс {:.2}/{:.2} · Private {:.2}/{:.2} МиБ",
                 r.average_cpu, r.average_working_set/MIB, r.max_working_set as f64/MIB,
                 r.average_private_bytes/MIB, r.max_private_bytes as f64/MIB)
-        } else if self.show_signatures { "Щит: локальная подпись Windows · F9".into() } else { "Подписи выключены · F9".into() };
+        } else if self.show_signatures { "Подлинность: локальная подпись Windows · F9".into() } else { "Проверка подлинности выключена · F9".into() };
         let button = self.benchmark_button();
         text(dc,Rect::new(20,h-28,button.left-6,h),&status,normal,palette.text,false);
         fill(dc,button,if self.pressed==Some(Action::Benchmark) {palette.border} else {palette.solid_surface});
@@ -795,7 +843,7 @@ impl State {
                 }
                 graph(dc,area,history,palette.accent,palette.border);
                 text(dc,Rect::new(area.left,area.bottom+5,area.right,area.bottom+28),
-                    if self.eco {"До 180 с · 3 с/отсчёт"} else {"До 60 с · 1 с/отсчёт"},normal,palette.secondary_text,false);
+                    if self.poll_rate==PollRate::Eco {"До 180 с · 3 с/отсчёт"} else {"До 60 с · 1 с/отсчёт"},normal,palette.secondary_text,false);
             }
         }
         let p=panels[2];
@@ -934,9 +982,9 @@ unsafe extern "system" fn window_proc(hwnd: Handle,msg:u32,wp:Wparam,lp:Lparam)-
 }
 fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
     match msg {
-        WM_CREATE => { with_state(|s| { s.refresh(); s.start_timer(hwnd); }); 0 }
+        WM_CREATE => { with_state(|s| { s.bind_workers(hwnd);s.refresh(); s.start_timer(hwnd); }); 0 }
         WM_DESTROY => {
-            with_state(|s| s.stop_timer(hwnd));
+            with_state(|s| {s.wake.hwnd.store(0,Ordering::Release);s.stop_timer(hwnd);});
             // SAFETY: this is the owning thread's single top-level window.
             unsafe { PostQuitMessage(0); }
             0
@@ -984,8 +1032,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
                     s.stop_timer(hwnd);
                     s.surface=None;
                     s.sampler.reset();
-                    s.cpu_history.clear();
-                    s.memory_history.clear();
+                    s.clear_history();
                 } else {
                     if s.maximized != (wp==2) {s.cancel_benchmark("изменён размер окна");s.frame=None;}
                     s.maximized=wp==2;
@@ -1000,11 +1047,20 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
             0
         }
         WM_EXITSIZEMOVE => {
-            with_state(|s|{s.resizing=false;s.frame=None;s.sampler.reset();s.cpu_history.clear();s.memory_history.clear();
+            with_state(|s|{s.resizing=false;s.frame=None;s.sampler.reset();s.clear_history();
                 s.refresh();s.start_timer(hwnd);s.invalidate(hwnd);});
             0
         }
-        WM_TIMER if wp==TIMER => { with_state(|s| { if s.timer_running { s.refresh(); s.benchmark_tick(); s.invalidate(hwnd); } }); 0 }
+        WM_TIMER if wp==TIMER => { with_state(|s| { if s.timer_running { s.wake.queued.store(false,Ordering::Release);s.refresh(); s.benchmark_tick(); s.invalidate(hwnd); } }); 0 }
+        WM_ENRICHMENT=>{
+            with_state(|s|{
+                // Clear before draining: a new result can post the next wakeup.
+                s.wake.queued.store(false,Ordering::Release);
+                let changed=s.enrich();
+                if changed && s.timer_running && !s.resizing {s.invalidate(hwnd);}
+            });
+            0
+        }
         WM_CLEAR_PAINT=>{
             with_state(|s| {
                 s.clear_pending.set(false);
@@ -1034,7 +1090,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
                 let steps=s.wheel_remainder/120;
                 s.wheel_remainder%=120;
                 s.scroll(-(steps as isize)*3);
-                s.invalidate(hwnd);
+                s.enrich();s.invalidate(hwnd);
             });
             0
         }
@@ -1046,7 +1102,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
             let handled=with_state(|s| {
                 let page=s.visible().max(1) as isize;
                 match wp {
-                    0x71=>s.toggle_theme(hwnd), 0x72=>s.toggle_material(hwnd), 0x73=>s.toggle_eco(hwnd),
+                    0x71=>s.toggle_theme(hwnd), 0x72=>s.toggle_material(hwnd), 0x73=>{if lp&(1<<30)==0{s.toggle_poll_rate(hwnd);}},
                     0x75=>{if lp&(1<<30)==0{s.choose_tab(s.tab.next());}},
                     0x76=>{if lp&(1<<30)==0{s.toggle_blur(hwnd);}},
                     0x77=>{if lp&(1<<30)==0{s.toggle_process_mode();}},
@@ -1056,20 +1112,20 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
                     0x24=>s.view.offset=0,0x23=>s.scroll(isize::MAX),
                     _=>return false,
                 }
-                s.invalidate(hwnd); true
+                s.enrich();s.invalidate(hwnd); true
             }).unwrap_or(false);
             if handled {0} else {
                 // SAFETY: forwarding unhandled message to Win32.
                 unsafe { DefWindowProcW(hwnd,msg,wp,lp) }
             }
         }
-        WM_CHAR => { with_state(|s| { s.stream_char(wp as u16); s.invalidate(hwnd); }); 0 }
+        WM_CHAR => { with_state(|s| { s.stream_char(wp as u16); s.enrich();s.invalidate(hwnd); }); 0 }
         WM_LBUTTONDOWN => {
             let x=(lp&0xffff) as i16 as i32; let y=((lp>>16)&0xffff) as i16 as i32;
             let captured=with_state(|s| {
                 s.pressed=s.hit_action(x,y);
                 if s.pressed.is_none(){s.click(hwnd,x,y);}
-                s.invalidate(hwnd);
+                s.enrich();s.invalidate(hwnd);
                 s.pressed.is_some()
             }).unwrap_or(false);
             if captured {
@@ -1109,7 +1165,7 @@ pub fn self_test()->bool {
     let Ok(b)=sampler.sample() else {return false;};
     b.cpu.is_some() && b.processes.iter().any(|r|r.pid==std::process::id() && r.working_set.is_some())
 }
-pub fn run(smoke: bool, benchmark_smoke: bool, initial_mode:ProcessMode, show_signatures:bool)->Result<(),()> {
+pub fn run(smoke: bool, benchmark_smoke: bool, initial_mode:ProcessMode, show_signatures:bool,poll_rate:PollRate)->Result<(),()> {
     let class=wide("RWinProcessMonitor");
     let title=wide("RWin — Диспетчер процессов");
     // SAFETY: NULL requests current executable module; cursor resource is standard IDC_ARROW.
@@ -1125,6 +1181,7 @@ pub fn run(smoke: bool, benchmark_smoke: bool, initial_mode:ProcessMode, show_si
         let mut state=State::new();
         state.process_mode=initial_mode;
         state.show_signatures=show_signatures;
+        state.poll_rate=poll_rate;
         *slot.borrow_mut()=Some(state);
     });
     // SAFETY: registered class, live UTF-16 window name, top-level resizable popup with an independent caption.
@@ -1151,6 +1208,10 @@ pub fn run(smoke: bool, benchmark_smoke: bool, initial_mode:ProcessMode, show_si
         for expected in [ProcessMode::List,ProcessMode::Tree,ProcessMode::Applications,ProcessMode::Overview] {
             with_state(|s|{s.toggle_process_mode();s.paint_now(hwnd);});
             painted &= with_state(|s|s.process_mode==expected && s.presented).unwrap_or(false);
+        }
+        for expected in [poll_rate.next(),poll_rate.next().next(),poll_rate]{
+            with_state(|s|s.toggle_poll_rate(hwnd));
+            painted &= with_state(|s|s.poll_rate==expected && s.timer_running).unwrap_or(false);
         }
         for _ in 0..2 {
             with_state(|s|{s.toggle_signatures();s.paint_now(hwnd);});
@@ -1187,7 +1248,7 @@ pub fn run(smoke: bool, benchmark_smoke: bool, initial_mode:ProcessMode, show_si
             let finished = with_state(|s| {
                 if s.measurement.is_some() { None }
                 else { Some(s.benchmark_report.is_some_and(|r| r.elapsed >= Duration::from_secs(10)
-                    && r.samples >= 2 && r.average_working_set > 0.0 && r.average_cpu.is_finite()
+                    && r.samples >= (if poll_rate==PollRate::Fast {80}else{2}) && r.average_working_set > 0.0 && r.average_cpu.is_finite()
                     && r.average_private_bytes > 0.0)) }
             }).flatten();
             if let Some(passed) = finished {

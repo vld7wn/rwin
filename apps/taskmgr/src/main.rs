@@ -8,12 +8,14 @@ mod view;
 fn main() -> std::process::ExitCode {
     #[cfg(windows)]
     {
-        if std::env::args().nth(1).as_deref() == Some("--self-test") {
+        let args:Vec<_>=std::env::args().skip(1).collect();
+        let has=|flag:&str|args.iter().any(|a|a==flag);
+        if has("--self-test") {
             return if native::self_test() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE };
         }
-        let mode = std::env::args().nth(1);
-        let initial_mode=match mode.as_deref(){Some("--tree")=>view::ProcessMode::Tree,Some("--groups")=>view::ProcessMode::Applications,Some("--list")=>view::ProcessMode::List,_=>view::ProcessMode::Overview};
-        if native::run(mode.as_deref() == Some("--ui-smoke"), mode.as_deref() == Some("--benchmark-smoke"), initial_mode, !std::env::args().any(|a|a=="--no-signatures")).is_ok() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
+        let initial_mode=if has("--tree"){view::ProcessMode::Tree}else if has("--groups"){view::ProcessMode::Applications}else if has("--list"){view::ProcessMode::List}else{view::ProcessMode::Overview};
+        let poll_rate=if has("--fast"){view::PollRate::Fast}else if has("--eco"){view::PollRate::Eco}else{view::PollRate::Balanced};
+        if native::run(has("--ui-smoke"),has("--benchmark-smoke"),initial_mode,!has("--no-signatures"),poll_rate).is_ok() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
     }
     #[cfg(not(windows))]
     {
