@@ -1,5 +1,6 @@
 //! Testable filtering, ordering, and scrolling independent of Win32.
 use rwin_platform::monitor::{ProcessKey, ProcessRow};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sort { Name, Pid, Cpu, Memory, Threads, Parent, CpuTime, Private }
@@ -29,10 +30,20 @@ pub struct View {
     pub offset: usize,
     pub indices: Vec<usize>,
     pub selected: Option<ProcessKey>,
+    tree_rows: Vec<TreeRow>,
+    collapsed: HashSet<(u32, u64)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TreeRow {
+    pub depth: usize,
+    pub expandable: bool,
+    pub collapsed: bool,
 }
 impl Default for View {
     fn default() -> Self {
-        Self { sort: Sort::Memory, descending: true, query: String::new(), offset: 0, indices: Vec::new(), selected: None }
+        Self { sort: Sort::Memory, descending: true, query: String::new(), offset: 0, indices: Vec::new(), selected: None,
+            tree_rows: Vec::new(), collapsed: HashSet::new() }
     }
 }
 impl View {
@@ -44,10 +55,15 @@ impl View {
         self.offset = 0;
     }
     pub fn rebuild(&mut self, rows: &[ProcessRow], visible: usize) {
+        self.tree_rows.clear();
+        self.sort_rows(rows, true);
+        self.finish_rebuild(rows, visible);
+    }
+    fn sort_rows(&mut self, rows: &[ProcessRow], filter: bool) {
         let q = self.query.to_lowercase();
         self.indices.clear();
         self.indices.extend(rows.iter().enumerate().filter(|(_, row)| {
-            q.is_empty() || row.name.to_lowercase().contains(&q) || row.pid.to_string().contains(&q)
+            !filter || matches_query(row, &q)
         }).map(|(i, _)| i));
         self.indices.sort_unstable_by(|&a, &b| {
             let (a, b) = (&rows[a], &rows[b]);
@@ -65,12 +81,89 @@ impl View {
             let order = if directional && self.descending { order.reverse() } else { order };
             order.then_with(|| a.pid.cmp(&b.pid))
         });
+    }
+    fn finish_rebuild(&mut self, rows: &[ProcessRow], visible: usize) {
         if let Some(key) = self.selected {
             if !self.indices.iter().any(|&i| rows[i].key == Some(key)) {
                 self.selected = None;
             }
         }
         self.clamp(visible);
+    }
+
+    /// Build a forest from the current snapshot, not from stale PID-only links.
+    /// Links require verified identities and an older parent; unknown or
+    /// ambiguous links stay at root level. Sorting applies within sibling sets.
+    pub fn rebuild_tree(&mut self, rows: &[ProcessRow], visible: usize) {
+        self.sort_rows(rows, false);
+        let by_pid: HashMap<u32, usize> = rows.iter().enumerate().map(|(i, r)| (r.pid, i)).collect();
+        let mut parents = vec![None; rows.len()];
+        for (i, row) in rows.iter().enumerate() {
+            if let Some(&j) = by_pid.get(&row.parent_pid) {
+                if let (Some(child), Some(parent)) = (row.key, rows[j].key) {
+                    // Strict ordering also makes malformed cyclic input impossible.
+                    if child.creation > parent.creation && parent.creation != 0 && j != i {
+                        parents[i] = Some(j);
+                    }
+                }
+            }
+        }
+        self.collapsed.retain(|&(pid, creation)| {
+            by_pid.get(&pid).is_some_and(|&i| rows[i].key == Some(ProcessKey { pid, creation }))
+        });
+        let q = self.query.to_lowercase();
+        let filtering = !q.is_empty();
+        let mut include = vec![!filtering; rows.len()];
+        if filtering {
+            for (i, row) in rows.iter().enumerate() {
+                if matches_query(row, &q) {
+                    let mut current = Some(i);
+                    while let Some(node) = current {
+                        if include[node] { break; }
+                        include[node] = true;
+                        current = parents[node];
+                    }
+                }
+            }
+        }
+        let mut roots = Vec::new();
+        let mut children = vec![Vec::new(); rows.len()];
+        for &i in &self.indices {
+            if !include[i] { continue; }
+            if let Some(parent) = parents[i] {
+                if include[parent] { children[parent].push(i); continue; }
+            }
+            roots.push(i);
+        }
+        self.indices.clear();
+        self.tree_rows.clear();
+        let mut stack: Vec<(usize, usize)> = roots.into_iter().rev().map(|i| (i, 0)).collect();
+        while let Some((i, depth)) = stack.pop() {
+            let expandable = !children[i].is_empty();
+            let collapsed = expandable && !filtering && rows[i].key.is_some_and(|k| self.collapsed.contains(&(k.pid, k.creation)));
+            self.indices.push(i);
+            self.tree_rows.push(TreeRow { depth, expandable, collapsed });
+            if !collapsed {
+                stack.extend(children[i].iter().rev().map(|&child| (child, depth + 1)));
+            }
+        }
+        self.finish_rebuild(rows, visible);
+    }
+
+    pub fn tree_row(&self, position: usize) -> TreeRow {
+        self.tree_rows.get(position).copied().unwrap_or_default()
+    }
+
+    pub fn toggle_tree_line(&mut self, line: usize, rows: &[ProcessRow], visible: usize) -> bool {
+        if !self.query.is_empty() { return false; }
+        let position = self.offset.saturating_add(line);
+        if !self.tree_row(position).expandable { return false; }
+        let Some(key) = self.indices.get(position).and_then(|&i| rows.get(i)).and_then(|r| r.key) else { return false; };
+        if !self.collapsed.remove(&(key.pid, key.creation)) {
+            self.collapsed.insert((key.pid, key.creation));
+        }
+        self.rebuild_tree(rows, visible);
+        true
     }
     pub fn select_line(&mut self, line: usize, rows: &[ProcessRow]) {
         self.selected = self.indices.get(self.offset.saturating_add(line))
@@ -87,6 +180,9 @@ impl View {
         self.offset = self.offset.saturating_add_signed(delta);
         self.clamp(visible);
     }
+}
+fn matches_query(row: &ProcessRow, q: &str) -> bool {
+    q.is_empty() || row.name.to_lowercase().contains(q) || row.pid.to_string().contains(q)
 }
 fn optional_cmp<T>(a: Option<T>, b: Option<T>, cmp: impl Fn(&T, &T) -> std::cmp::Ordering) -> (std::cmp::Ordering, bool) {
     use std::cmp::Ordering;
@@ -207,5 +303,55 @@ mod tests {
             v.rebuild(&data, 2);
             assert_eq!(v.indices.len(), 2);
         }
+    }
+
+    #[test]
+    fn tree_orders_siblings_and_preserves_parent_context_for_search() {
+        let mut data = [row(1, Some(1.0)), row(2, Some(20.0)), row(3, Some(30.0)), row(4, Some(40.0))];
+        for p in &mut data { p.key = Some(ProcessKey { pid:p.pid, creation:u64::from(p.pid)*10 }); }
+        data[0].parent_pid=0;
+        data[1].parent_pid=1;
+        data[2].parent_pid=1;
+        data[3].parent_pid=2;
+        let mut v=View::default();
+        v.rebuild_tree(&data, 8);
+        assert_eq!(v.indices,[0,2,1,3]);
+        assert_eq!(v.tree_row(0),TreeRow{depth:0,expandable:true,collapsed:false});
+        assert_eq!(v.tree_row(3).depth,2);
+        assert!(v.toggle_tree_line(0,&data,8));
+        assert_eq!(v.indices,[0]);
+        assert!(v.tree_row(0).collapsed);
+        v.query="app4".into();
+        v.rebuild_tree(&data,8);
+        assert_eq!(v.indices,[0,1,3]);
+        assert!(!v.toggle_tree_line(0,&data,8));
+        v.query.clear();
+        v.rebuild_tree(&data,8);
+        assert_eq!(v.indices,[0]);
+        assert!(v.toggle_tree_line(0,&data,8));
+        assert_eq!(v.indices,[0,2,1,3]);
+    }
+
+    #[test]
+    fn tree_rejects_reused_or_unknown_parent_identity_and_prunes_collapses() {
+        let mut data=[row(10,Some(3.0)),row(11,Some(4.0)),row(12,None)];
+        data[0].key=Some(ProcessKey{pid:10,creation:20});
+        data[1].key=Some(ProcessKey{pid:11,creation:30});
+        data[1].parent_pid=10;
+        data[2].key=None;
+        data[2].parent_pid=10;
+        let mut v=View::default();
+        v.rebuild_tree(&data,8);
+        assert_eq!(v.indices,[0,1,2]);
+        assert!(v.toggle_tree_line(0,&data,8));
+        assert_eq!(v.indices,[0,2]);
+        data[0].key=Some(ProcessKey{pid:10,creation:40});
+        v.rebuild_tree(&data,8);
+        assert_eq!(v.indices,[1,0,2]);
+        assert!(v.collapsed.is_empty());
+        assert!(!v.tree_row(0).expandable);
+        assert_eq!(v.tree_row(0).depth,0);
+        v.rebuild(&data,8);
+        assert_eq!(v.tree_row(0),TreeRow::default());
     }
 }

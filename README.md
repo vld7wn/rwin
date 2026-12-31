@@ -5,7 +5,7 @@ The target is direct, verified, reversible replacement of agreed Windows
 user-facing components on Home and Pro, with an original Liquid Glass design
 system. It is not a kernel replacement or an overlay on stock Explorer.
 
-**Current state: v0.5.1 preview, not a Windows shell or installer.** The workspace
+**Current state: v0.6.0 preview, not a Windows shell or installer.** The workspace
 contains read-only host diagnostics, a module dependency model, original visual
 tokens, a native process monitor with explicit guarded process control, and an integration review gate. No system replacement or configuration changes are implemented.
 
@@ -19,6 +19,7 @@ tokens, a native process monitor with explicit guarded process control, and an i
 - [Native benchmark and optical glass v0.4.0 ADR](docs/adr/0004-benchmark-and-optical-glass.md)
 - [Desktop Acrylic and task-monitor sections v0.5.0 ADR](docs/adr/0005-desktop-acrylic-and-tabs.md)
 - [Clear glass and independent window chrome v0.5.1 ADR](docs/adr/0006-clear-glass.md)
+- [Process tree v0.6.0 ADR](docs/adr/0007-process-tree.md)
 
 ## Development
 
@@ -57,6 +58,8 @@ supports column sorting, text/PID filtering, scrolling, light/dark and
 three material profiles (Glass, Crystal and Solid), a custom resizable caption, and bounded CPU/memory histories. Glass and Crystal use real per-pixel translucent cold-blue glass by default (Clear), with thin borders, rounded corners and a single custom caption. F7 requests documented Desktop Acrylic (DWM blur); Windows or a VM may return an opaque material. If the request fails, Clear is attempted. Clear itself does not blur or refract the desktop. No screen capture or continuous animation. The material cache is bounded at 640 × 420 × 4 bytes; Clear uses one full-size 32-bit DIB (up to 4,194,304 pixels) and a 64-row glyph mask; DWM uses the smaller striped surface. If presentation fails or exceeds the allocation cap, the opaque renderer is used. The footer displays the monitor's own working set
 and CPU share. CPU values require two samples; inaccessible values are not
 treated as zero. Working set includes shared pages and is not private memory.
+**Process tree (F8):** on the Processes tab, toggle List / Tree or click the visible mode control. Click +/− to expand or collapse a parent. Sorting applies to siblings; filtering keeps ancestors visible and temporarily expands matching paths. Relationships require verified creation identities and an older parent. Process metrics remain individual (not aggregated). The Details tab remains flat.
+
 The prototype is unsigned; browser or SmartScreen reputation warnings may
 still occur. Use the published CI artifact and compare its checksums.
 
@@ -105,7 +108,7 @@ RWin — самостоятельная системная среда для Win
 единый оригинальный дизайн Liquid Glass и прямая, проверяемая, обратимая
 системная интеграция согласно ТЗ. Ядро Windows и защитные механизмы сохраняются.
 
-Текущая версия — v0.5.1 preview, **не готовая оболочка и не установщик**.
+Текущая версия — v0.6.0 preview, **не готовая оболочка и не установщик**.
 Четыре библиотеки и диагностическое приложение собираются на Fedora без
 сторонних Cargo-зависимостей; команды выше подходят для локальной проверки.
 `status` читает сведения об окружении, `modules` показывает каталог модулей,
@@ -131,6 +134,11 @@ RWin — самостоятельная системная среда для Win
 не размывает реальный фон. При ошибке используется непрозрачный резервный режим.
 Повторный замер F5 необходим: Clear использует полноразмерный буфер окна.
 F6 или щелчок по вкладке — «Процессы», «Производительность» и «Подробности».
+В v0.6.0 F8 (или кнопка «Список / Дерево F8») переключает представление
+процессов; +/− раскрывают и сворачивают ветви. Поиск показывает цепочку
+родителей найденных процессов, сортировка действует в пределах ветвей.
+Показатели пока относятся к отдельному процессу, а не сумме ветви.
+Раздел «Подробности» остаётся плоским списком.
 Графики производительности показывают ЦП и память, подробности — PID, PPID,
 накопленное время ЦП, рабочий набор, private bytes и потоки.
 История приложений, автозагрузка, пользователи и службы будут добавляться

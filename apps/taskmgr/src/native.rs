@@ -171,6 +171,7 @@ struct State {
     snapshot: Snapshot,
     view: View,
     tab: Tab,
+    process_tree: bool,
     acrylic: bool,
     clear: bool,
     prefer_blur: bool,
@@ -200,7 +201,7 @@ struct State {
 }
 impl State {
     fn new() -> Self {
-        Self { sampler: Sampler::default(), snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,acrylic:false,clear:false,prefer_blur:false,presented:false,clear_pending:Cell::new(false),surface:None,
+        Self { sampler: Sampler::default(), snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,process_tree:false,acrylic:false,clear:false,prefer_blur:false,presented:false,clear_pending:Cell::new(false),surface:None,
             theme: Theme::new(ThemeMode::Dark, Quality::Balanced, Motion::Reduced), frame: None,
             fonts: Fonts::new(), timer_running: false, eco: false, width: 900, height: 640,
             error: None, pending_surrogate: None, wheel_remainder: 0,
@@ -244,7 +245,21 @@ impl State {
     fn refresh_view(&mut self) {
         if !self.tab.is_list(){return;}
         let visible = self.visible();
-        self.view.rebuild(&self.snapshot.processes, visible);
+        if self.tab==Tab::Processes && self.process_tree {
+            self.view.rebuild_tree(&self.snapshot.processes, visible);
+        } else {
+            self.view.rebuild(&self.snapshot.processes, visible);
+        }
+    }
+    fn toggle_process_tree(&mut self) {
+        if self.tab!=Tab::Processes {return;}
+        self.cancel_benchmark("Изменено представление процессов");
+        self.process_tree = !self.process_tree;
+        self.view.offset=0;
+        self.refresh_view();
+    }
+    fn tree_control(&self)->Rect {
+        Rect::new(self.width-420,self.table_y()+7,self.width-265,self.header_y()-4)
     }
     fn refresh(&mut self) {
         match self.sampler.sample() {
@@ -433,6 +448,10 @@ impl State {
     }
     fn click(&mut self, hwnd: Handle, x: i32, y: i32) {
         if let Some(tab)=Tab::hit(x,y){self.choose_tab(tab);return;}
+        let mode=self.tree_control();
+        if self.tab==Tab::Processes && (mode.left..mode.right).contains(&x) && (mode.top..mode.bottom).contains(&y) {
+            self.toggle_process_tree();return;
+        }
         if (CAPTION_HEIGHT..74).contains(&y) {
             let right = self.width - MARGIN;
             if x >= right - 90 { self.toggle_eco(hwnd); }
@@ -444,7 +463,18 @@ impl State {
                 if (columns[i]..columns[i+1]).contains(&x) { self.view.choose_sort(sort); self.refresh_view(); break; }
             }
         } else if self.tab.is_list() && (self.rows_y()..self.height-FOOTER).contains(&y) && (MARGIN..self.width-MARGIN).contains(&x) {
-            self.view.select_line(((y-self.rows_y())/ROW_HEIGHT) as usize,&self.snapshot.processes);
+            let line=((y-self.rows_y())/ROW_HEIGHT) as usize;
+            if self.tab==Tab::Processes && self.process_tree {
+                let tree=self.view.tree_row(self.view.offset.saturating_add(line));
+                let marker= self.columns()[0]+3+(tree.depth.min(8) as i32)*14;
+                let visible=self.visible();
+                if tree.expandable && (marker..marker+18).contains(&x)
+                    && self.view.toggle_tree_line(line,&self.snapshot.processes,visible) {
+                    self.cancel_benchmark("Изменено дерево процессов");
+                    return;
+                }
+            }
+            self.view.select_line(line,&self.snapshot.processes);
             self.action_status = None;
         }
     }
@@ -578,7 +608,11 @@ impl State {
             let (table_y,header_y,rows_y)=(self.table_y(),self.header_y(),self.rows_y());
         let filter = if self.view.query.is_empty() { "Фильтр: начните печатать имя или PID".into() }
             else { format!("Фильтр: {}   (Esc — очистить)", self.view.query) };
-        text(dc, Rect::new(28,table_y+5,w-260,header_y),&filter,normal,palette.text,false);
+        let filter_end=if self.tab==Tab::Processes {w-430}else{w-260};
+        text(dc, Rect::new(28,table_y+5,filter_end,header_y),&filter,normal,palette.text,false);
+        if self.tab==Tab::Processes {
+            text_center(dc,self.tree_control(),if self.process_tree {"Дерево F8"} else {"Список F8"},bold,palette.accent);
+        }
         text(dc, Rect::new(w-255,table_y+5,w-182,header_y),&format!("{} / {}",self.view.indices.len(),self.snapshot.processes.len()),normal,palette.secondary_text,true);
         let action_rect=Rect::new(w-168,table_y+7,w-28,header_y-4);
         let eligible=self.can_terminate();
@@ -604,9 +638,16 @@ impl State {
             let ram=row.working_set.map_or("—".into(),|v|format!("{:.1}",v as f64/1048576.0));
             let pid=row.pid.to_string();
             let threads=row.threads.to_string();
+            let tree=self.view.tree_row(self.view.offset+line);
+            let is_tree=self.tab==Tab::Processes && self.process_tree;
+            let name_x=columns[0]+3+if is_tree {(tree.depth.min(8) as i32)*14+18}else{0};
+            if is_tree && tree.expandable {
+                text_center(dc,Rect::new(name_x-18,y,name_x,y+ROW_HEIGHT),if tree.collapsed {"+"} else {"−"},bold,palette.accent);
+            }
             let mut draw=|values:&[&str]|{
                 for (i,value) in values.iter().enumerate() {
-                    text(dc,Rect::new(columns[i]+3,y,columns[i+1]-5,y+ROW_HEIGHT),value,normal,
+                    let left=if i==0 {name_x}else{columns[i]+3};
+                    text(dc,Rect::new(left,y,columns[i+1]-5,y+ROW_HEIGHT),value,normal,
                         if selected || i==0 {palette.text} else {palette.secondary_text},i!=0);
                 }
             };
@@ -921,6 +962,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
                     0x71=>s.toggle_theme(hwnd), 0x72=>s.toggle_material(hwnd), 0x73=>s.toggle_eco(hwnd),
                     0x75=>{if lp&(1<<30)==0{s.choose_tab(s.tab.next());}},
                     0x76=>{if lp&(1<<30)==0{s.toggle_blur(hwnd);}},
+                    0x77=>{if lp&(1<<30)==0{s.toggle_process_tree();}},
                     0x74=>{if lp&(1<<30)==0 {s.toggle_benchmark();}},
                     0x26=>s.scroll(-1),0x28=>s.scroll(1),0x21=>s.scroll(-page),0x22=>s.scroll(page),
                     0x24=>s.view.offset=0,0x23=>s.scroll(isize::MAX),
@@ -979,7 +1021,7 @@ pub fn self_test()->bool {
     let Ok(b)=sampler.sample() else {return false;};
     b.cpu.is_some() && b.processes.iter().any(|r|r.pid==std::process::id() && r.working_set.is_some())
 }
-pub fn run(smoke: bool, benchmark_smoke: bool)->Result<(),()> {
+pub fn run(smoke: bool, benchmark_smoke: bool, initial_tree:bool)->Result<(),()> {
     let class=wide("RWinProcessMonitor");
     let title=wide("RWin — Диспетчер процессов");
     // SAFETY: NULL requests current executable module; cursor resource is standard IDC_ARROW.
@@ -991,7 +1033,11 @@ pub fn run(smoke: bool, benchmark_smoke: bool)->Result<(),()> {
         background:null_mut(),menu_name:null(),class_name:class.as_ptr()};
     // SAFETY: class data and NUL-terminated name are valid during RegisterClassW.
     if unsafe {RegisterClassW(&wc)}==0{return Err(());}
-    STATE.with(|slot| *slot.borrow_mut()=Some(State::new()));
+    STATE.with(|slot| {
+        let mut state=State::new();
+        state.process_tree=initial_tree;
+        *slot.borrow_mut()=Some(state);
+    });
     // SAFETY: registered class, live UTF-16 window name, top-level resizable popup with an independent caption.
     let hwnd=unsafe {CreateWindowExW(0x00040000,class.as_ptr(),title.as_ptr(),0x800f0000,
         80,80,980,720,null_mut(),null_mut(),instance,null_mut())};
@@ -1012,6 +1058,10 @@ pub fn run(smoke: bool, benchmark_smoke: bool)->Result<(),()> {
             // SAFETY: forces any invalidated test window region to paint synchronously.
             unsafe {UpdateWindow(hwnd);}
             painted &= with_state(|s|s.tab==tab && s.frame.is_some() && s.presented).unwrap_or(false);
+        }
+        for expected in [true,false] {
+            with_state(|s|{s.toggle_process_tree();s.paint_now(hwnd);});
+            painted &= with_state(|s|s.process_tree==expected && s.presented).unwrap_or(false);
         }
         for _ in 0..3 {
             with_state(|s|{s.toggle_material(hwnd);s.paint_now(hwnd);});
