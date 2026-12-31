@@ -12,7 +12,8 @@ fn main() -> std::process::ExitCode {
             return if native::self_test() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE };
         }
         let mode = std::env::args().nth(1);
-        if native::run(mode.as_deref() == Some("--ui-smoke"), mode.as_deref() == Some("--benchmark-smoke"), mode.as_deref() == Some("--tree")).is_ok() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
+        let initial_mode=match mode.as_deref(){Some("--tree")=>view::ProcessMode::Tree,Some("--groups")=>view::ProcessMode::Applications,_=>view::ProcessMode::List};
+        if native::run(mode.as_deref() == Some("--ui-smoke"), mode.as_deref() == Some("--benchmark-smoke"), initial_mode).is_ok() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
     }
     #[cfg(not(windows))]
     {

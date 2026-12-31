@@ -1,6 +1,7 @@
 //! Testable filtering, ordering, and scrolling independent of Win32.
 use rwin_platform::monitor::{ProcessKey, ProcessRow};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sort { Name, Pid, Cpu, Memory, Threads, Parent, CpuTime, Private }
@@ -23,6 +24,35 @@ impl Tab {
     }
 }
 
+#[derive(Clone,Copy,Debug,Eq,PartialEq,Default)]
+pub enum ProcessMode { #[default] List, Tree, Applications }
+impl ProcessMode {
+    pub fn next(self)->Self {match self {Self::List=>Self::Tree,Self::Tree=>Self::Applications,Self::Applications=>Self::List}}
+    pub fn label(self)->&'static str {match self {Self::List=>"Список",Self::Tree=>"Дерево",Self::Applications=>"Приложения"}}
+}
+
+/// Aggregate only complete counters: inaccessible/unsampled members are not zero.
+#[derive(Clone,Debug)]
+pub struct GroupSummary {
+    pub image:Arc<str>,
+    pub count:usize,
+    pub cpu:Option<f64>,
+    pub working_set:Option<u64>,
+    pub threads:u64,
+}
+struct Bucket {first:usize, rest:Vec<usize>, summary:Option<GroupSummary>}
+impl Bucket {
+    fn add(&mut self, index:usize, row:&ProcessRow) {
+        self.rest.push(index);
+        if let Some(g)=&mut self.summary {
+            g.count+=1;
+            g.cpu=g.cpu.zip(row.cpu).map(|(a,b)|a+b);
+            g.working_set=g.working_set.zip(row.working_set).and_then(|(a,b)|a.checked_add(b));
+            g.threads=g.threads.saturating_add(u64::from(row.threads));
+        }
+    }
+}
+
 pub struct View {
     pub sort: Sort,
     pub descending: bool,
@@ -32,6 +62,8 @@ pub struct View {
     pub selected: Option<ProcessKey>,
     tree_rows: Vec<TreeRow>,
     collapsed: HashSet<(u32, u64)>,
+    group_rows:Vec<Option<GroupSummary>>,
+    expanded_groups:HashSet<Arc<str>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,7 +75,7 @@ pub struct TreeRow {
 impl Default for View {
     fn default() -> Self {
         Self { sort: Sort::Memory, descending: true, query: String::new(), offset: 0, indices: Vec::new(), selected: None,
-            tree_rows: Vec::new(), collapsed: HashSet::new() }
+            tree_rows: Vec::new(), collapsed: HashSet::new(),group_rows:Vec::new(),expanded_groups:HashSet::new() }
     }
 }
 impl View {
@@ -56,6 +88,7 @@ impl View {
     }
     pub fn rebuild(&mut self, rows: &[ProcessRow], visible: usize) {
         self.tree_rows.clear();
+        self.group_rows.clear();
         self.sort_rows(rows, true);
         self.finish_rebuild(rows, visible);
     }
@@ -84,7 +117,7 @@ impl View {
     }
     fn finish_rebuild(&mut self, rows: &[ProcessRow], visible: usize) {
         if let Some(key) = self.selected {
-            if !self.indices.iter().any(|&i| rows[i].key == Some(key)) {
+            if !self.indices.iter().enumerate().any(|(pos,&i)| self.group_row(pos).is_none() && rows[i].key == Some(key)) {
                 self.selected = None;
             }
         }
@@ -95,6 +128,7 @@ impl View {
     /// Links require verified identities and an older parent; unknown or
     /// ambiguous links stay at root level. Sorting applies within sibling sets.
     pub fn rebuild_tree(&mut self, rows: &[ProcessRow], visible: usize) {
+        self.group_rows.clear();
         self.sort_rows(rows, false);
         let by_pid: HashMap<u32, usize> = rows.iter().enumerate().map(|(i, r)| (r.pid, i)).collect();
         let mut parents = vec![None; rows.len()];
@@ -165,8 +199,87 @@ impl View {
         self.rebuild_tree(rows, visible);
         true
     }
+    /// Group identical verified image paths, never names or unknown paths.
+    /// A header is a synthetic row, not a process target. Its aggregate is
+    /// over all members even while searching for a participant by PID/name.
+    pub fn rebuild_groups(&mut self, rows:&[ProcessRow], visible:usize) {
+        self.sort_rows(rows,false);
+        let mut by_image:HashMap<&str,usize>=HashMap::new();
+        let mut buckets:Vec<Bucket>=Vec::new();
+        for &i in &self.indices {
+            let row=&rows[i];
+            let image=row.image.as_ref().filter(|p|!p.is_empty() && row.key.is_some_and(|k|k.creation!=0));
+            if let Some(path)=image {
+                if let Some(&j)=by_image.get(path.as_ref()) {
+                    buckets[j].add(i,row);
+                    continue;
+                }
+                by_image.insert(path.as_ref(),buckets.len());
+            }
+            let summary=image.map(|path|GroupSummary{image:Arc::clone(path),count:1,cpu:row.cpu,
+                working_set:row.working_set,threads:u64::from(row.threads)});
+            buckets.push(Bucket{first:i,rest:Vec::new(),summary});
+        }
+        self.expanded_groups.retain(|path|by_image.get(path.as_ref()).is_some_and(|&j|!buckets[j].rest.is_empty()));
+        // Sibling sorting has already ordered individual members. Sort roots
+        // independently by the values shown in their aggregate columns.
+        buckets.sort_unstable_by(|a,b| {
+            let (ar,br)=(&rows[a.first],&rows[b.first]);
+            let group=|bucket:&Bucket|!bucket.rest.is_empty();
+            let cpu=|bucket:&Bucket,row:&ProcessRow|bucket.summary.as_ref().map_or(row.cpu,|g|g.cpu);
+            let ram=|bucket:&Bucket,row:&ProcessRow|bucket.summary.as_ref().map_or(row.working_set,|g|g.working_set);
+            let threads=|bucket:&Bucket,row:&ProcessRow|bucket.summary.as_ref().map_or(u64::from(row.threads),|g|g.threads);
+            let (order,directional)=match self.sort {
+                Sort::Cpu=>optional_cmp(cpu(a,ar),cpu(b,br),f64::total_cmp),
+                Sort::Memory=>optional_cmp(ram(a,ar),ram(b,br),u64::cmp),
+                Sort::Threads=>(threads(a,ar).cmp(&threads(b,br)),true),
+                Sort::Pid=>optional_cmp((!group(a)).then_some(ar.pid),(!group(b)).then_some(br.pid),u32::cmp),
+                _=>(ar.name.cmp(&br.name),true),
+            };
+            (if directional && self.descending {order.reverse()} else {order})
+                .then_with(||ar.pid.cmp(&br.pid))
+        });
+        self.indices.clear();self.tree_rows.clear();self.group_rows.clear();
+        let q=self.query.to_lowercase();
+        let filtering=!q.is_empty();
+        for bucket in buckets {
+            let members=std::iter::once(bucket.first).chain(bucket.rest.iter().copied());
+            if !members.clone().any(|i|matches_query(&rows[i],&q)) {continue;}
+            if let Some(summary)=bucket.summary.filter(|g|g.count>1) {
+                let expanded=filtering || self.expanded_groups.contains(summary.image.as_ref());
+                self.indices.push(bucket.first);
+                self.tree_rows.push(TreeRow{depth:0,expandable:true,collapsed:!expanded});
+                self.group_rows.push(Some(summary));
+                if expanded {
+                    for i in members.filter(|&i|matches_query(&rows[i],&q)) {
+                        self.indices.push(i);
+                        self.tree_rows.push(TreeRow{depth:1,..TreeRow::default()});
+                        self.group_rows.push(None);
+                    }
+                }
+            } else {
+                self.indices.push(bucket.first);
+                self.tree_rows.push(TreeRow::default());
+                self.group_rows.push(None);
+            }
+        }
+        self.finish_rebuild(rows,visible);
+    }
+    pub fn group_row(&self,position:usize)->Option<&GroupSummary> {
+        self.group_rows.get(position).and_then(Option::as_ref)
+    }
+    pub fn toggle_group_line(&mut self,line:usize,rows:&[ProcessRow],visible:usize)->bool {
+        if !self.query.is_empty(){return false;}
+        let Some(image)=self.group_row(self.offset.saturating_add(line)).map(|g|Arc::clone(&g.image)) else {return false;};
+        if !self.expanded_groups.remove(image.as_ref()) {self.expanded_groups.insert(image);}
+        self.selected=None;
+        self.rebuild_groups(rows,visible);
+        true
+    }
     pub fn select_line(&mut self, line: usize, rows: &[ProcessRow]) {
-        self.selected = self.indices.get(self.offset.saturating_add(line))
+        let position=self.offset.saturating_add(line);
+        if self.group_row(position).is_some(){self.selected=None;return;}
+        self.selected = self.indices.get(position)
             .and_then(|&i| rows.get(i)).and_then(|row| row.key);
     }
     pub fn selected_row<'a>(&self, rows: &'a [ProcessRow]) -> Option<&'a ProcessRow> {
@@ -233,7 +346,7 @@ pub fn frame_hit(width: i32, height: i32, x: i32, y: i32, maximized: bool) -> is
 mod tests {
     use super::*;
     fn row(pid: u32, cpu: Option<f64>) -> ProcessRow {
-        ProcessRow { pid, parent_pid:pid/2, name: format!("app{pid}"), threads: pid, cpu, working_set: cpu.map(|v| v as u64), private_bytes:cpu.map(|v|v as u64*2),cpu_ticks:cpu.map(|v|v as u64*100), key: Some(ProcessKey { pid, creation: 5 }) }
+        ProcessRow { pid, parent_pid:pid/2, name: format!("app{pid}"), image:None, threads: pid, cpu, working_set: cpu.map(|v| v as u64), private_bytes:cpu.map(|v|v as u64*2),cpu_ticks:cpu.map(|v|v as u64*100), key: Some(ProcessKey { pid, creation: 5 }) }
     }
     #[test]
     fn unavailable_metrics_last_and_filter_clamps_offset() {
@@ -354,4 +467,39 @@ mod tests {
         v.rebuild(&data,8);
         assert_eq!(v.tree_row(0),TreeRow::default());
     }
+    #[test]
+    fn application_groups_use_verified_images_and_aggregate_complete_metrics() {
+        let mut data=[row(10,Some(3.0)),row(11,Some(4.0)),row(12,Some(5.0)),row(13,None),row(14,Some(1.0))];
+        for p in &mut data {p.name="same.exe".into();}
+        let path:Arc<str>=Arc::from(r"C:\Apps\same.exe");
+        data[0].image=Some(Arc::clone(&path));data[1].image=Some(Arc::clone(&path));
+        data[2].image=Some(Arc::from(r"D:\Other\same.exe"));
+        data[3].image=Some(Arc::clone(&path));data[3].key=None;
+        let mut v=View::default();v.rebuild_groups(&data,10);
+        assert_eq!(v.indices.len(),4);
+        let g=v.group_row(0).expect("highest aggregate");
+        assert_eq!((g.count,g.cpu,g.working_set,g.threads),(2,Some(7.0),Some(7),21));
+        v.select_line(0,&data);assert!(v.selected.is_none());
+        assert!(v.toggle_group_line(0,&data,10));
+        assert_eq!(v.indices.len(),6);
+        v.select_line(1,&data);assert!(v.selected.is_some());
+        assert!(v.toggle_group_line(0,&data,10));assert!(v.selected.is_none());
+        v.query="11".into();v.rebuild_groups(&data,10);
+        assert_eq!(v.indices.len(),2);assert_eq!(v.group_row(0).unwrap().count,2);
+        assert_eq!(data[v.indices[1]].pid,11);
+        assert!(!v.toggle_group_line(0,&data,10));
+        v.query.clear();v.rebuild_groups(&data,10);assert!(v.tree_row(0).collapsed);
+        data[1].cpu=None;v.rebuild_groups(&data,10);
+        assert_eq!(v.group_row(0).unwrap().cpu,None);
+        v.rebuild(&data,10);assert!(v.group_row(0).is_none());
+    }
+    #[test]
+    fn application_group_mode_cycles_and_no_guessing_from_names() {
+        let mut v=View::default();let mut data=[row(20,Some(3.0)),row(21,Some(3.0))];
+        data[1].name=data[0].name.clone();v.rebuild_groups(&data,8);
+        assert_eq!(v.indices.len(),2);assert!(v.group_row(0).is_none());
+        assert_eq!(ProcessMode::List.next().next().next(),ProcessMode::List);
+        assert_eq!(ProcessMode::Applications.label(),"Приложения");
+    }
+
 }

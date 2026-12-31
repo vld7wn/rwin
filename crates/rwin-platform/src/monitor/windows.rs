@@ -1,7 +1,7 @@
 //! Native documented Windows APIs. Polling is query-only; explicit termination
 //! has its own validated handle and never requests privilege elevation.
-use super::{Memory, ProcessKey, RawProcess, RawSample, SystemInfo, SystemTicks, process_action_allowed};
-use std::ffi::c_void;
+use super::{ImagePaths, Memory, ProcessKey, RawProcess, RawSample, SystemInfo, SystemTicks, process_action_allowed};
+use std::{ffi::c_void, sync::Arc};
 use std::mem::size_of;
 
 type Handle = *mut c_void;
@@ -95,8 +95,8 @@ fn memory() -> Option<Memory> {
     ok.then_some(Memory { total: m.total_phys, available: m.avail_phys })
 }
 #[derive(Default)]
-struct ProcessMetrics {identity_and_ticks:Option<(u64,u64)>,working_set:Option<u64>,private_bytes:Option<u64>}
-fn process_metrics(pid: u32) -> ProcessMetrics {
+struct ProcessMetrics {identity_and_ticks:Option<(u64,u64)>,working_set:Option<u64>,private_bytes:Option<u64>,image:Option<Arc<str>>}
+fn process_metrics(pid: u32, images:Option<&mut ImagePaths>) -> ProcessMetrics {
     // SAFETY: only query-limited access requested, no inheritance or write access.
     let Some(handle) = OwnedHandle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }) else {
         return ProcessMetrics::default();
@@ -109,8 +109,12 @@ fn process_metrics(pid: u32) -> ProcessMetrics {
         (GetProcessTimes(handle.0, &mut creation, &mut exit, &mut kernel, &mut user) != 0,
         K32GetProcessMemoryInfo(handle.0, &mut m, size_of::<ProcessMemoryEx>() as u32) != 0)
     };
+    let image=if ok_time && creation.ticks()!=0 {
+        images.and_then(|cache| cache.entry(ProcessKey{pid,creation:creation.ticks()})
+            .or_insert_with(||image_path(handle.0).map(Arc::from)).clone())
+    } else {None};
     ProcessMetrics {identity_and_ticks:ok_time.then(|| (creation.ticks(),kernel.ticks().saturating_add(user.ticks()))),
-        working_set:ok_mem.then_some(m.working_set as u64),private_bytes:ok_mem.then_some(m.private_usage as u64)}
+        working_set:ok_mem.then_some(m.working_set as u64),private_bytes:ok_mem.then_some(m.private_usage as u64),image}
 }
 /// PROCESS_MEMORY_COUNTERS_EX and process CPU ticks for the current process.
 pub(super) fn self_counters() -> Result<super::benchmark::Counters, String> {
@@ -134,7 +138,7 @@ pub(super) fn self_counters() -> Result<super::benchmark::Counters, String> {
     })
 }
 
-pub(super) fn collect() -> Result<RawSample, String> {
+pub(super) fn collect(mut images:Option<&mut ImagePaths>) -> Result<RawSample, String> {
     let ticks = system_ticks();
     let memory = memory();
     // SAFETY: value-only read-only system queries.
@@ -152,9 +156,9 @@ pub(super) fn collect() -> Result<RawSample, String> {
     let mut ok = unsafe { Process32FirstW(snapshot.0, &mut entry) };
     while ok != 0 {
         let len = entry.name.iter().position(|&x| x == 0).unwrap_or(entry.name.len());
-        let m=process_metrics(entry.pid);
+        let m=process_metrics(entry.pid,images.as_deref_mut());
         processes.push(RawProcess { pid: entry.pid, parent_pid:entry.parent_pid, name: String::from_utf16_lossy(&entry.name[..len]),
-            threads: entry.threads, identity_and_ticks:m.identity_and_ticks, working_set:m.working_set,private_bytes:m.private_bytes });
+            image:m.image, threads: entry.threads, identity_and_ticks:m.identity_and_ticks, working_set:m.working_set,private_bytes:m.private_bytes });
         // SAFETY: same valid snapshot and reusable record.
         ok = unsafe { Process32NextW(snapshot.0, &mut entry) };
     }
@@ -305,7 +309,7 @@ mod tests {
         let mut child=ChildGuard(child);
         let id=child.0.id();
         let process=(0..20).find_map(|_|{
-            let result=collect().ok()?.processes.into_iter().find(|r|r.pid==id && r.identity_and_ticks.is_some());
+            let result=collect(None).ok()?.processes.into_iter().find(|r|r.pid==id && r.identity_and_ticks.is_some());
             if result.is_none(){std::thread::sleep(Duration::from_millis(50));}
             result
         }).expect("observe the test child");

@@ -12,7 +12,7 @@ use rwin_ui::glass::{GlassFrame, Panel};
 use rwin_ui::history::{HISTORY_LEN, History};
 mod glass_host;
 use glass_host::{Canvas,Surface};
-use crate::view::{Tab,Caption, CAPTION_HEIGHT, CAPTION_BUTTON_WIDTH, Sort, View, caption_button, frame_hit};
+use crate::view::{ProcessMode,Tab,Caption, CAPTION_HEIGHT, CAPTION_BUTTON_WIDTH, Sort, View, caption_button, frame_hit};
 
 type Handle = *mut c_void;
 type Wparam = usize;
@@ -171,7 +171,7 @@ struct State {
     snapshot: Snapshot,
     view: View,
     tab: Tab,
-    process_tree: bool,
+    process_mode: ProcessMode,
     acrylic: bool,
     clear: bool,
     prefer_blur: bool,
@@ -201,7 +201,7 @@ struct State {
 }
 impl State {
     fn new() -> Self {
-        Self { sampler: Sampler::default(), snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,process_tree:false,acrylic:false,clear:false,prefer_blur:false,presented:false,clear_pending:Cell::new(false),surface:None,
+        Self { sampler: Sampler::default(), snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,process_mode:ProcessMode::List,acrylic:false,clear:false,prefer_blur:false,presented:false,clear_pending:Cell::new(false),surface:None,
             theme: Theme::new(ThemeMode::Dark, Quality::Balanced, Motion::Reduced), frame: None,
             fonts: Fonts::new(), timer_running: false, eco: false, width: 900, height: 640,
             error: None, pending_surrogate: None, wheel_remainder: 0,
@@ -240,29 +240,34 @@ impl State {
         self.view.selected=None;
         self.action_status=None;
         if tab.is_list() && !tab.accepts_sort(self.view.sort) {self.view.sort=Sort::Memory;self.view.descending=true;}
-        self.refresh_view();
+        if self.application_groups() {self.refresh();} else {self.refresh_view();}
     }
+    fn application_groups(&self)->bool {self.tab==Tab::Processes && self.process_mode==ProcessMode::Applications}
     fn refresh_view(&mut self) {
         if !self.tab.is_list(){return;}
         let visible = self.visible();
-        if self.tab==Tab::Processes && self.process_tree {
-            self.view.rebuild_tree(&self.snapshot.processes, visible);
-        } else {
-            self.view.rebuild(&self.snapshot.processes, visible);
+        let mode=if self.tab==Tab::Processes {self.process_mode} else {ProcessMode::List};
+        match mode {
+            ProcessMode::List=>self.view.rebuild(&self.snapshot.processes,visible),
+            ProcessMode::Tree=>self.view.rebuild_tree(&self.snapshot.processes,visible),
+            ProcessMode::Applications=>self.view.rebuild_groups(&self.snapshot.processes,visible),
         }
     }
-    fn toggle_process_tree(&mut self) {
+    fn toggle_process_mode(&mut self) {
         if self.tab!=Tab::Processes {return;}
         self.cancel_benchmark("Изменено представление процессов");
-        self.process_tree = !self.process_tree;
+        self.process_mode=self.process_mode.next();
         self.view.offset=0;
-        self.refresh_view();
+        self.view.selected=None;
+        self.action_status=None;
+        if self.application_groups(){self.refresh();}else{self.refresh_view();}
     }
     fn tree_control(&self)->Rect {
         Rect::new(self.width-420,self.table_y()+7,self.width-265,self.header_y()-4)
     }
     fn refresh(&mut self) {
-        match self.sampler.sample() {
+        let images=self.application_groups();
+        match self.sampler.sample_with_images(images) {
             Ok(data) => {
                 self.cpu_history.push(data.cpu);
                 self.memory_history.push(data.memory.and_then(|m| m.percent()));
@@ -339,7 +344,7 @@ impl State {
                 self.benchmark_note = Some(format!("Тест {:.1} с · {} · {} · {}/{} · {}",
                     report.elapsed.as_secs_f64(), report.samples,
                     if self.eco {"Эко"} else {"1 с"}, self.material_name(),
-                    self.backend_name(),self.tab.label()));
+                    self.backend_name(),if self.tab==Tab::Processes {self.process_mode.label()} else {self.tab.label()}));
                 self.benchmark_report = Some(report);
                 self.measurement = None;
             }
@@ -450,7 +455,7 @@ impl State {
         if let Some(tab)=Tab::hit(x,y){self.choose_tab(tab);return;}
         let mode=self.tree_control();
         if self.tab==Tab::Processes && (mode.left..mode.right).contains(&x) && (mode.top..mode.bottom).contains(&y) {
-            self.toggle_process_tree();return;
+            self.toggle_process_mode();return;
         }
         if (CAPTION_HEIGHT..74).contains(&y) {
             let right = self.width - MARGIN;
@@ -464,14 +469,14 @@ impl State {
             }
         } else if self.tab.is_list() && (self.rows_y()..self.height-FOOTER).contains(&y) && (MARGIN..self.width-MARGIN).contains(&x) {
             let line=((y-self.rows_y())/ROW_HEIGHT) as usize;
-            if self.tab==Tab::Processes && self.process_tree {
+            if self.tab==Tab::Processes && self.process_mode!=ProcessMode::List {
                 let tree=self.view.tree_row(self.view.offset.saturating_add(line));
-                let marker= self.columns()[0]+3+(tree.depth.min(8) as i32)*14;
+                let marker=self.columns()[0]+3+(tree.depth.min(8) as i32)*14;
                 let visible=self.visible();
-                if tree.expandable && (marker..marker+18).contains(&x)
-                    && self.view.toggle_tree_line(line,&self.snapshot.processes,visible) {
-                    self.cancel_benchmark("Изменено дерево процессов");
-                    return;
+                if tree.expandable && (marker..marker+18).contains(&x) {
+                    let toggled=if self.application_groups(){self.view.toggle_group_line(line,&self.snapshot.processes,visible)}
+                        else {self.view.toggle_tree_line(line,&self.snapshot.processes,visible)};
+                    if toggled {self.cancel_benchmark("Изменено представление процессов");return;}
                 }
             }
             self.view.select_line(line,&self.snapshot.processes);
@@ -611,9 +616,10 @@ impl State {
         let filter_end=if self.tab==Tab::Processes {w-430}else{w-260};
         text(dc, Rect::new(28,table_y+5,filter_end,header_y),&filter,normal,palette.text,false);
         if self.tab==Tab::Processes {
-            text_center(dc,self.tree_control(),if self.process_tree {"Дерево F8"} else {"Список F8"},bold,palette.accent);
+            text_center(dc,self.tree_control(),&format!("{} F8",self.process_mode.label()),bold,palette.accent);
         }
-        text(dc, Rect::new(w-255,table_y+5,w-182,header_y),&format!("{} / {}",self.view.indices.len(),self.snapshot.processes.len()),normal,palette.secondary_text,true);
+        let count=if self.application_groups(){format!("{} стр.",self.view.indices.len())}else{format!("{} / {}",self.view.indices.len(),self.snapshot.processes.len())};
+        text(dc, Rect::new(w-255,table_y+5,w-182,header_y),&count,normal,palette.secondary_text,true);
         let action_rect=Rect::new(w-168,table_y+7,w-28,header_y-4);
         let eligible=self.can_terminate();
         if eligible { fill(dc,action_rect,if self.pressed==Some(Action::Terminate) {palette.border} else {palette.accent}); }
@@ -629,17 +635,18 @@ impl State {
             let y = rows_y + line as i32 * ROW_HEIGHT;
             if y+ROW_HEIGHT > h-FOOTER { break; }
             if !dc.intersects(Rect::new(0,y,w,y+ROW_HEIGHT)){continue;}
-            let selected=row.key.is_some() && self.view.selected==row.key;
+            let group=self.view.group_row(self.view.offset+line);
+            let selected=group.is_none() && row.key.is_some() && self.view.selected==row.key;
             if selected {
                 fill(dc,Rect::new(MARGIN+8,y,w-MARGIN-10,y+ROW_HEIGHT),palette.border);
                 fill(dc,Rect::new(MARGIN+8,y,MARGIN+11,y+ROW_HEIGHT),palette.accent);
             }
-            let cpu=row.cpu.map_or("—".into(),|v|format!("{v:.1}"));
-            let ram=row.working_set.map_or("—".into(),|v|format!("{:.1}",v as f64/1048576.0));
-            let pid=row.pid.to_string();
-            let threads=row.threads.to_string();
+            let cpu=group.map_or(row.cpu,|g|g.cpu).map_or("—".into(),|v|format!("{v:.1}"));
+            let ram=group.map_or(row.working_set,|g|g.working_set).map_or("—".into(),|v|format!("{:.1}",v as f64/1048576.0));
+            let pid=if group.is_some(){"—".into()}else{row.pid.to_string()};
+            let threads=group.map_or(u64::from(row.threads),|g|g.threads).to_string();
             let tree=self.view.tree_row(self.view.offset+line);
-            let is_tree=self.tab==Tab::Processes && self.process_tree;
+            let is_tree=self.tab==Tab::Processes && self.process_mode!=ProcessMode::List;
             let name_x=columns[0]+3+if is_tree {(tree.depth.min(8) as i32)*14+18}else{0};
             if is_tree && tree.expandable {
                 text_center(dc,Rect::new(name_x-18,y,name_x,y+ROW_HEIGHT),if tree.collapsed {"+"} else {"−"},bold,palette.accent);
@@ -647,7 +654,7 @@ impl State {
             let mut draw=|values:&[&str]|{
                 for (i,value) in values.iter().enumerate() {
                     let left=if i==0 {name_x}else{columns[i]+3};
-                    text(dc,Rect::new(left,y,columns[i+1]-5,y+ROW_HEIGHT),value,normal,
+                    text(dc,Rect::new(left,y,columns[i+1]-5,y+ROW_HEIGHT),value,if group.is_some(){bold}else{normal},
                         if selected || i==0 {palette.text} else {palette.secondary_text},i!=0);
                 }
             };
@@ -656,6 +663,9 @@ impl State {
                 let cpu_time=row.cpu_ticks.map_or("—".into(),|v|format!("{:.1}",v as f64/10_000_000.0));
                 let private=row.private_bytes.map_or("—".into(),|v|format!("{:.1}",v as f64/1048576.0));
                 draw(&[&row.name,&pid,&parent,&cpu,&cpu_time,&ram,&private,&threads]);
+            } else if let Some(g)=group {
+                let name=format!("{} ({})",row.name,g.count);
+                draw(&[&name,&pid,&cpu,&ram,&threads]);
             } else {draw(&[&row.name,&pid,&cpu,&ram,&threads]);}
         }
         let total=self.view.indices.len();
@@ -962,7 +972,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
                     0x71=>s.toggle_theme(hwnd), 0x72=>s.toggle_material(hwnd), 0x73=>s.toggle_eco(hwnd),
                     0x75=>{if lp&(1<<30)==0{s.choose_tab(s.tab.next());}},
                     0x76=>{if lp&(1<<30)==0{s.toggle_blur(hwnd);}},
-                    0x77=>{if lp&(1<<30)==0{s.toggle_process_tree();}},
+                    0x77=>{if lp&(1<<30)==0{s.toggle_process_mode();}},
                     0x74=>{if lp&(1<<30)==0 {s.toggle_benchmark();}},
                     0x26=>s.scroll(-1),0x28=>s.scroll(1),0x21=>s.scroll(-page),0x22=>s.scroll(page),
                     0x24=>s.view.offset=0,0x23=>s.scroll(isize::MAX),
@@ -1021,7 +1031,7 @@ pub fn self_test()->bool {
     let Ok(b)=sampler.sample() else {return false;};
     b.cpu.is_some() && b.processes.iter().any(|r|r.pid==std::process::id() && r.working_set.is_some())
 }
-pub fn run(smoke: bool, benchmark_smoke: bool, initial_tree:bool)->Result<(),()> {
+pub fn run(smoke: bool, benchmark_smoke: bool, initial_mode:ProcessMode)->Result<(),()> {
     let class=wide("RWinProcessMonitor");
     let title=wide("RWin — Диспетчер процессов");
     // SAFETY: NULL requests current executable module; cursor resource is standard IDC_ARROW.
@@ -1035,7 +1045,7 @@ pub fn run(smoke: bool, benchmark_smoke: bool, initial_tree:bool)->Result<(),()>
     if unsafe {RegisterClassW(&wc)}==0{return Err(());}
     STATE.with(|slot| {
         let mut state=State::new();
-        state.process_tree=initial_tree;
+        state.process_mode=initial_mode;
         *slot.borrow_mut()=Some(state);
     });
     // SAFETY: registered class, live UTF-16 window name, top-level resizable popup with an independent caption.
@@ -1059,9 +1069,9 @@ pub fn run(smoke: bool, benchmark_smoke: bool, initial_tree:bool)->Result<(),()>
             unsafe {UpdateWindow(hwnd);}
             painted &= with_state(|s|s.tab==tab && s.frame.is_some() && s.presented).unwrap_or(false);
         }
-        for expected in [true,false] {
-            with_state(|s|{s.toggle_process_tree();s.paint_now(hwnd);});
-            painted &= with_state(|s|s.process_tree==expected && s.presented).unwrap_or(false);
+        for expected in [ProcessMode::Tree,ProcessMode::Applications,ProcessMode::List] {
+            with_state(|s|{s.toggle_process_mode();s.paint_now(hwnd);});
+            painted &= with_state(|s|s.process_mode==expected && s.presented).unwrap_or(false);
         }
         for _ in 0..3 {
             with_state(|s|{s.toggle_material(hwnd);s.paint_now(hwnd);});

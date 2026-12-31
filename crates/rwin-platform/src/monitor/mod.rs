@@ -1,5 +1,6 @@
 //! Read-only metrics and narrowly scoped, explicitly requested process control.
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub mod benchmark;
 
@@ -27,6 +28,8 @@ pub struct RawProcess {
     pub pid: u32,
     pub parent_pid: u32,
     pub name: String,
+    /// Verified executable image path, queried only in application-group mode.
+    pub image: Option<Arc<str>>,
     pub threads: u32,
     pub identity_and_ticks: Option<(u64, u64)>,
     pub working_set: Option<u64>,
@@ -61,6 +64,8 @@ pub struct ProcessRow {
     pub pid: u32,
     pub parent_pid: u32,
     pub name: String,
+    /// Verified executable image path, queried only in application-group mode.
+    pub image: Option<Arc<str>>,
     pub threads: u32,
     pub cpu: Option<f64>,
     pub working_set: Option<u64>,
@@ -77,16 +82,23 @@ pub struct Snapshot {
     pub processes: Vec<ProcessRow>,
 }
 
+#[cfg(windows)]
+type ImagePaths = HashMap<ProcessKey,Option<Arc<str>>>;
+
 #[derive(Default)]
 pub struct Sampler {
     previous_system: Option<SystemTicks>,
     previous_processes: HashMap<(u32, u64), u64>,
+    #[cfg(windows)]
+    image_paths: ImagePaths,
 }
 
 impl Sampler {
     pub fn reset(&mut self) {
         self.previous_system = None;
         self.previous_processes.clear();
+        #[cfg(windows)]
+        self.image_paths.clear();
     }
 
     pub fn ingest(&mut self, raw: RawSample) -> Snapshot {
@@ -103,7 +115,7 @@ impl Sampler {
                 // Accounts for all CPUs. Non-simultaneous samples can differ slightly.
                 Some((elapsed as f64 / total as f64 * 100.0).clamp(0.0, 100.0))
             });
-            ProcessRow { pid: p.pid, parent_pid:p.parent_pid, name: p.name, threads: p.threads,
+            ProcessRow { pid: p.pid, parent_pid:p.parent_pid, name: p.name, image:p.image, threads: p.threads,
                 cpu: process_cpu, working_set: p.working_set, private_bytes:p.private_bytes,
                 cpu_ticks:p.identity_and_ticks.map(|(_,ticks)|ticks),
                 key: p.identity_and_ticks.map(|(creation, _)| ProcessKey {pid: p.pid, creation}) }
@@ -115,12 +127,25 @@ impl Sampler {
 
     #[cfg(windows)]
     pub fn sample(&mut self) -> Result<Snapshot, String> {
-        windows::collect().map(|raw| self.ingest(raw))
+        self.sample_with_images(false)
+    }
+
+    #[cfg(windows)]
+    pub fn sample_with_images(&mut self, enabled:bool) -> Result<Snapshot, String> {
+        if !enabled { self.image_paths.clear(); }
+        let raw=windows::collect(enabled.then_some(&mut self.image_paths))?;
+        let snapshot=self.ingest(raw);
+        if enabled {
+            // Retain only identities from this complete snapshot. PID reuse
+            // never inherits the preceding image, including a failed lookup.
+            self.image_paths.retain(|key,_|self.previous_processes.contains_key(&(key.pid,key.creation)));
+        }
+        Ok(snapshot)
     }
 }
 
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct ProcessKey {
     pub pid: u32,
     pub creation: u64,
@@ -157,8 +182,23 @@ mod tests {
     fn raw(total: u64, idle: u64, identity: u64, ticks: u64) -> RawSample {
         RawSample { system:Some(SystemInfo{logical_processors:4,uptime_ms:1000}), ticks: Some(SystemTicks { idle, kernel: total, user: 0 }),
             memory: Some(Memory { total: 100, available: 30 }),
-            processes: vec![RawProcess { pid: 7, parent_pid:5, name: "test.exe".into(), threads: 2,
+            processes: vec![RawProcess { pid: 7, parent_pid:5, name: "test.exe".into(), image:None, threads: 2,
                 identity_and_ticks: Some((identity, ticks)), working_set: Some(12),private_bytes:Some(8) }] }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn image_paths_are_cached_only_for_verified_current_identities() {
+        let mut sampler=Sampler::default();
+        let own=std::process::id();
+        let first=sampler.sample_with_images(true).expect("first snapshot");
+        let row=first.processes.iter().find(|r|r.pid==own).expect("self process");
+        let image=row.image.as_ref().expect("own image path");
+        let key=row.key.expect("own creation identity");
+        let second=sampler.sample_with_images(true).expect("second snapshot");
+        let row2=second.processes.iter().find(|r|r.key==Some(key)).expect("same process");
+        assert!(Arc::ptr_eq(image,row2.image.as_ref().expect("cached image")));
+        assert!(sampler.sample().expect("flat snapshot").processes.iter().all(|r|r.image.is_none()));
+        assert!(sampler.image_paths.is_empty());
     }
     #[test]
     fn first_sample_and_reused_pid_stay_unknown() {

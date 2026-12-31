@@ -96,6 +96,26 @@ jobs:
             }
           }
 
+      - name: Read-only application-group performance benchmark smoke test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$PWD\target\release\rwin-taskmgr.exe" -ArgumentList "--groups" -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            if ($p.HasExited) { throw 'Monitor exited before benchmark' }
+            $json = & .\scripts\benchmark\measure-rwin.ps1 -Seconds 10 -SampleSeconds 2 -ProcessId $p.Id -Mode normal
+            $json | Write-Output
+            $data = $json | ConvertFrom-Json
+            if ($data.sample_count -lt 2 -or $data.working_set_mean_mib -le 0 -or $data.elapsed_seconds -lt 10) {
+              throw 'Invalid benchmark report'
+            }
+          } finally {
+            if (-not $p.HasExited) {
+              if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(5000)) { $p.Kill() }
+            }
+          }
+
       - name: Verify static runtime and package
         if: runner.os == 'Windows'
         shell: pwsh
@@ -120,12 +140,12 @@ jobs:
           Copy-Item scripts/discovery/collect-baseline.ps1 dist
           Copy-Item scripts/benchmark/measure-rwin.ps1 dist
           @(
-            'RWin 0.6.0 preview; unsigned tools; sampling is read-only.'
+            'RWin 0.7.0 preview; unsigned tools; sampling is read-only.'
             'Open rwin-taskmgr.exe directly. Use PowerShell for rwin-diagnostics.exe status.'
             'F2 theme, F3 Glass / Crystal / Solid, F4 economical polling (3 seconds).',
             'F5 or Test button: native 60-second CPU and memory benchmark. No PowerShell needed.',
             'F6 cycles Processes / Performance / Details; tabs are also clickable.',
-            'F8 toggles List / Tree in Processes; click + or - to expand or collapse branches.',
+            'F8 cycles List / Tree / Applications in Processes; click + or - to expand/collapse. Group memory is summed working set, not unique RAM.',
             'Glass and Crystal use true tinted per-pixel transparency (Clear). F7 switches to optional Desktop Acrylic blur; Clear does not blur. Windows may supply a solid DWM fallback.',
             'No screen capture and no changes to Windows settings.' ,
             'Keep mode and geometry unchanged until finished. Mean/max memory is sampled.'
@@ -144,7 +164,7 @@ jobs:
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: rwin-v0.6.0-windows-x64
+          name: rwin-v0.7.0-windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 7
