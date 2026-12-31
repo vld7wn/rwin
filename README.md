@@ -5,7 +5,7 @@ The target is direct, verified, reversible replacement of agreed Windows
 user-facing components on Home and Pro, with an original Liquid Glass design
 system. It is not a kernel replacement or an overlay on stock Explorer.
 
-**Current state: v0.7.0 preview, not a Windows shell or installer.** The workspace
+**Current state: v0.8.0 preview, not a Windows shell or installer.** The workspace
 contains read-only host diagnostics, a module dependency model, original visual
 tokens, a native process monitor with explicit guarded process control, and an integration review gate. No system replacement or configuration changes are implemented.
 
@@ -21,6 +21,7 @@ tokens, a native process monitor with explicit guarded process control, and an i
 - [Clear glass and independent window chrome v0.5.1 ADR](docs/adr/0006-clear-glass.md)
 - [Process tree v0.6.0 ADR](docs/adr/0007-process-tree.md)
 - [Executable groups v0.7.0 ADR](docs/adr/0008-application-groups.md)
+- [Windows file signature indicators v0.8.0 ADR](docs/adr/0009-signature-indicators.md)
 
 ## Development
 
@@ -60,6 +61,8 @@ three material profiles (Glass, Crystal and Solid), a custom resizable caption, 
 and CPU share. CPU values require two samples; inaccessible values are not
 treated as zero. Working set includes shared pages and is not private memory.
 **Process tree (F8):** on the Processes tab, cycle List / Tree / Applications or click the visible mode control. Click +/− to expand or collapse a parent. Sorting applies to siblings; filtering keeps ancestors visible and temporarily expands matching paths. Relationships require verified creation identities and an older parent. Tree metrics remain individual. Applications groups only identical verified executable paths, displays the sum of all members' CPU, working-set memory and threads, and leaves incomplete metrics unknown. Summed working sets may double-count shared pages. Groups are initially collapsed; synthetic group headers are never process-action targets. This is executable grouping, not a package/app-family classifier or signature validation. The Details tab remains flat.
+
+**Windows file signature indicator (F9):** a small shield below a real process row appears only after local Authenticode verification of its executable on disk. RWin requires a canonical Windows-directory path, the Windows publisher certificate and Microsoft root public key, and a successful embedded or catalog signature verification with cache-only revocation checking. Missing APIs, inaccessible files, unverified identities, missing or inconclusive revocation data, and other signers never produce a shield. No process memory is attested; a shield is neither a malware verdict nor permission to terminate. The worker checks visible rows asynchronously, one request per poll, and uses bounded expiring caches. F9 toggles display and scheduling; `--no-signatures` disables the worker at launch. Synthetic application group headers never carry a shield.
 
 The prototype is unsigned; browser or SmartScreen reputation warnings may
 still occur. Use the published CI artifact and compare its checksums.
@@ -109,7 +112,7 @@ RWin — самостоятельная системная среда для Win
 единый оригинальный дизайн Liquid Glass и прямая, проверяемая, обратимая
 системная интеграция согласно ТЗ. Ядро Windows и защитные механизмы сохраняются.
 
-Текущая версия — v0.7.0 preview, **не готовая оболочка и не установщик**.
+Текущая версия — v0.8.0 preview, **не готовая оболочка и не установщик**.
 Четыре библиотеки и диагностическое приложение собираются на Fedora без
 сторонних Cargo-зависимостей; команды выше подходят для локальной проверки.
 `status` читает сведения об окружении, `modules` показывает каталог модулей,
@@ -143,8 +146,16 @@ F8 (или кнопка «Список / Дерево / Приложения F8�
 В заголовке показываются суммарные ЦП, рабочие наборы памяти и потоки;
 неполные показатели отображаются прочерком. Сумма рабочих наборов может
 повторно учитывать общие страницы. Группа не является целью завершения.
-Проверка цифровой подписи системных файлов — отдельный следующий этап;
-группировка по пути не является доказательством доверия.
+Маленький щит под именем реального процесса показывает подтверждённую локальную
+Authenticode-подпись файла Windows на диске (встроенную или каталожную),
+издателя Windows и корень Microsoft. Проверка отзыва использует только локальный
+кэш: при ошибке, недоступном файле или неизвестном результате щит не рисуется.
+Это не антивирусная проверка и не подтверждение памяти запущенного процесса.
+Отсутствие щита не означает вредоносность; завершение защищённых процессов
+по-прежнему запрещено. F9 включает/выключает проверки строк и двухстрочный
+режим; `--no-signatures` отключает запуск фоновой проверки. Кэш ограничен,
+результаты устаревают через 180 секунд; проверяются только видимые строки.
+Группировка по пути сама по себе не является доказательством доверия.
 Раздел «Подробности» остаётся плоским списком.
 Графики производительности показывают ЦП и память, подробности — PID, PPID,
 накопленное время ЦП, рабочий набор, private bytes и потоки.

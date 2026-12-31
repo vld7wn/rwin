@@ -7,6 +7,9 @@ pub mod benchmark;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(windows)]
+pub mod signatures;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SystemTicks {
     pub idle: u64,

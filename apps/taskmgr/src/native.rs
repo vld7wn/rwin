@@ -7,6 +7,7 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 use rwin_platform::monitor::benchmark::{Benchmark, Report, self_counters};
 use rwin_platform::monitor::{Sampler, Snapshot, process_action_allowed, terminate_selected};
+use rwin_platform::monitor::signatures::SignatureMonitor;
 use rwin_ui::{Color, Motion, Quality, Theme, ThemeMode};
 use rwin_ui::glass::{GlassFrame, Panel};
 use rwin_ui::history::{HISTORY_LEN, History};
@@ -111,6 +112,7 @@ unsafe extern "system" {
 
 const TIMER: usize = 1;
 const ROW_HEIGHT: i32 = 29;
+const SIGNATURE_ROW_HEIGHT:i32=37;
 const WM_DWMCOMPOSITIONCHANGED:u32=0x031e;
 const WM_SETTINGCHANGE:u32=0x001a;
 const WM_THEMECHANGED:u32=0x031a;
@@ -156,9 +158,9 @@ impl Drop for Font {
         }
     }
 }
-struct Fonts { normal: Font, bold: Font, large: Font }
+struct Fonts { normal: Font, bold: Font, large: Font, small:Font }
 impl Fonts {
-    fn new() -> Self { Self { normal: Font::new(15, 400), bold: Font::new(15, 600), large: Font::new(27, 600) } }
+    fn new() -> Self { Self { normal: Font::new(15, 400), bold: Font::new(15, 600), large: Font::new(27, 600), small:Font::new(12,400) } }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -168,6 +170,8 @@ struct Measurement { started: Instant, duration: Duration, counters: Benchmark }
 
 struct State {
     sampler: Sampler,
+    signatures:SignatureMonitor,
+    show_signatures:bool,
     snapshot: Snapshot,
     view: View,
     tab: Tab,
@@ -201,7 +205,7 @@ struct State {
 }
 impl State {
     fn new() -> Self {
-        Self { sampler: Sampler::default(), snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,process_mode:ProcessMode::List,acrylic:false,clear:false,prefer_blur:false,presented:false,clear_pending:Cell::new(false),surface:None,
+        Self { sampler: Sampler::default(), signatures:SignatureMonitor::default(), show_signatures:true, snapshot: Snapshot::default(), view: View::default(),tab:Tab::Processes,process_mode:ProcessMode::List,acrylic:false,clear:false,prefer_blur:false,presented:false,clear_pending:Cell::new(false),surface:None,
             theme: Theme::new(ThemeMode::Dark, Quality::Balanced, Motion::Reduced), frame: None,
             fonts: Fonts::new(), timer_running: false, eco: false, width: 900, height: 640,
             error: None, pending_surrogate: None, wheel_remainder: 0,
@@ -212,7 +216,13 @@ impl State {
     fn table_y(&self)->i32 {if self.tab==Tab::Details {80} else {214}}
     fn header_y(&self)->i32 {self.table_y()+44}
     fn rows_y(&self)->i32 {self.header_y()+30}
-    fn visible(&self) -> usize { ((self.height - FOOTER - self.rows_y()).max(0) / ROW_HEIGHT) as usize }
+    fn row_height(&self)->i32 {if self.show_signatures {SIGNATURE_ROW_HEIGHT}else{ROW_HEIGHT}}
+    fn visible(&self) -> usize { ((self.height - FOOTER - self.rows_y()).max(0) / self.row_height()) as usize }
+    fn toggle_signatures(&mut self){
+        self.cancel_benchmark("изменён режим проверки подписей");
+        self.show_signatures=!self.show_signatures;
+        self.refresh_view();
+    }
     fn configure_glass(&mut self,hwnd:Handle) {
         let requested=self.theme.quality!=Quality::Solid;
         self.acrylic=false;
@@ -282,6 +292,14 @@ impl State {
             }
         }
         self.refresh_view();
+        // Request only visible real rows. Synthetic group headers must never
+        // inherit an arbitrary member's badge. One bounded asynchronous job.
+        if self.show_signatures && self.tab.is_list() && self.error.is_none(){
+            let visible=self.view.indices.iter().enumerate().skip(self.view.offset).take(self.visible())
+                .filter(|(pos,_)|self.view.group_row(*pos).is_none())
+                .filter_map(|(_,index)|self.snapshot.processes[*index].key);
+            self.signatures.tick(&self.snapshot,visible);
+        }
     }
     fn invalidate(&self, hwnd: Handle) {
         // A layered window owns its presentation: do not rely on Windows
@@ -468,7 +486,7 @@ impl State {
                 if (columns[i]..columns[i+1]).contains(&x) { self.view.choose_sort(sort); self.refresh_view(); break; }
             }
         } else if self.tab.is_list() && (self.rows_y()..self.height-FOOTER).contains(&y) && (MARGIN..self.width-MARGIN).contains(&x) {
-            let line=((y-self.rows_y())/ROW_HEIGHT) as usize;
+            let line=((y-self.rows_y())/self.row_height()) as usize;
             if self.tab==Tab::Processes && self.process_mode!=ProcessMode::List {
                 let tree=self.view.tree_row(self.view.offset.saturating_add(line));
                 let marker=self.columns()[0]+3+(tree.depth.min(8) as i32)*14;
@@ -630,16 +648,18 @@ impl State {
             text(dc, Rect::new(columns[i]+3,header_y,columns[i+1]-5,rows_y),&title,bold,palette.accent,i!=0);
         }
         fill(dc,Rect::new(MARGIN+12,rows_y-1,w-MARGIN-12,rows_y),palette.border);
+        let row_height=self.row_height();
         for (line,&index) in self.view.indices.iter().skip(self.view.offset).take(self.visible()).enumerate() {
             let row = &self.snapshot.processes[index];
-            let y = rows_y + line as i32 * ROW_HEIGHT;
-            if y+ROW_HEIGHT > h-FOOTER { break; }
-            if !dc.intersects(Rect::new(0,y,w,y+ROW_HEIGHT)){continue;}
+            let y = rows_y + line as i32 * row_height;
+            if y+row_height > h-FOOTER { break; }
+            if !dc.intersects(Rect::new(0,y,w,y+row_height)){continue;}
             let group=self.view.group_row(self.view.offset+line);
+            let verified=self.show_signatures && self.error.is_none() && group.is_none() && self.signatures.confirmed(row.key);
             let selected=group.is_none() && row.key.is_some() && self.view.selected==row.key;
             if selected {
-                fill(dc,Rect::new(MARGIN+8,y,w-MARGIN-10,y+ROW_HEIGHT),palette.border);
-                fill(dc,Rect::new(MARGIN+8,y,MARGIN+11,y+ROW_HEIGHT),palette.accent);
+                fill(dc,Rect::new(MARGIN+8,y,w-MARGIN-10,y+row_height),palette.border);
+                fill(dc,Rect::new(MARGIN+8,y,MARGIN+11,y+row_height),palette.accent);
             }
             let cpu=group.map_or(row.cpu,|g|g.cpu).map_or("—".into(),|v|format!("{v:.1}"));
             let ram=group.map_or(row.working_set,|g|g.working_set).map_or("—".into(),|v|format!("{:.1}",v as f64/1048576.0));
@@ -649,12 +669,13 @@ impl State {
             let is_tree=self.tab==Tab::Processes && self.process_mode!=ProcessMode::List;
             let name_x=columns[0]+3+if is_tree {(tree.depth.min(8) as i32)*14+18}else{0};
             if is_tree && tree.expandable {
-                text_center(dc,Rect::new(name_x-18,y,name_x,y+ROW_HEIGHT),if tree.collapsed {"+"} else {"−"},bold,palette.accent);
+                text_center(dc,Rect::new(name_x-18,y,name_x,y+row_height),if tree.collapsed {"+"} else {"−"},bold,palette.accent);
             }
             let mut draw=|values:&[&str]|{
                 for (i,value) in values.iter().enumerate() {
                     let left=if i==0 {name_x}else{columns[i]+3};
-                    text(dc,Rect::new(left,y,columns[i+1]-5,y+ROW_HEIGHT),value,if group.is_some(){bold}else{normal},
+                    let bottom=if i==0 && verified {y+21}else{y+row_height};
+                    text(dc,Rect::new(left,y,columns[i+1]-5,bottom),value,if group.is_some(){bold}else{normal},
                         if selected || i==0 {palette.text} else {palette.secondary_text},i!=0);
                 }
             };
@@ -667,6 +688,11 @@ impl State {
                 let name=format!("{} ({})",row.name,g.count);
                 draw(&[&name,&pid,&cpu,&ram,&threads]);
             } else {draw(&[&row.name,&pid,&cpu,&ram,&threads]);}
+            if verified && columns[1]-name_x>=15 {
+                let color=if self.theme.mode==ThemeMode::Dark {Color(143,222,193)}else{Color(19,111,85)};
+                shield(dc,name_x+5,y+28,color);
+                text(dc,Rect::new(name_x+15,y+20,columns[1]-5,y+row_height),"Подпись Windows · лок.",&self.fonts.small,color,false);
+            }
         }
         let total=self.view.indices.len();
         let visible=self.visible().max(1);
@@ -700,7 +726,7 @@ impl State {
             format!("ЦП {:.3}% · RAM ср/макс {:.2}/{:.2} · Private {:.2}/{:.2} МиБ",
                 r.average_cpu, r.average_working_set/MIB, r.max_working_set as f64/MIB,
                 r.average_private_bytes/MIB, r.max_private_bytes as f64/MIB)
-        } else { "Минутный замер ЦП, RAM и private bytes".into() };
+        } else if self.show_signatures { "Щит: локальная подпись Windows · F9".into() } else { "Подписи выключены · F9".into() };
         let button = self.benchmark_button();
         text(dc,Rect::new(20,h-28,button.left-6,h),&status,normal,palette.text,false);
         fill(dc,button,if self.pressed==Some(Action::Benchmark) {palette.border} else {palette.solid_surface});
@@ -775,6 +801,11 @@ fn polyline_raw(dc:Handle,points:&[Point],color:Color) {
         Polyline(dc,points.as_ptr(),points.len() as i32);
         if !previous.is_null(){SelectObject(dc,previous);}
     }
+}
+fn shield(dc:&mut Canvas<'_>,x:i32,y:i32,color:Color){
+    let p=|dx,dy|Point{x:x+dx,y:y+dy};
+    dc.polyline(&[p(-5,-4),p(0,-6),p(5,-4),p(5,1),p(3,4),p(0,6),p(-3,4),p(-5,1),p(-5,-4)],color);
+    dc.polyline(&[p(-3,0),p(-1,2),p(3,-2)],color);
 }
 fn graph(dc:&mut Canvas<'_>,bounds:Rect,history:&History,color:Color,grid:Color) {
     if bounds.right<=bounds.left || bounds.bottom<=bounds.top || !dc.intersects(bounds) {return;}
@@ -973,6 +1004,7 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
                     0x75=>{if lp&(1<<30)==0{s.choose_tab(s.tab.next());}},
                     0x76=>{if lp&(1<<30)==0{s.toggle_blur(hwnd);}},
                     0x77=>{if lp&(1<<30)==0{s.toggle_process_mode();}},
+                    0x78=>{if lp&(1<<30)==0{s.toggle_signatures();}},
                     0x74=>{if lp&(1<<30)==0 {s.toggle_benchmark();}},
                     0x26=>s.scroll(-1),0x28=>s.scroll(1),0x21=>s.scroll(-page),0x22=>s.scroll(page),
                     0x24=>s.view.offset=0,0x23=>s.scroll(isize::MAX),
@@ -1031,7 +1063,7 @@ pub fn self_test()->bool {
     let Ok(b)=sampler.sample() else {return false;};
     b.cpu.is_some() && b.processes.iter().any(|r|r.pid==std::process::id() && r.working_set.is_some())
 }
-pub fn run(smoke: bool, benchmark_smoke: bool, initial_mode:ProcessMode)->Result<(),()> {
+pub fn run(smoke: bool, benchmark_smoke: bool, initial_mode:ProcessMode, show_signatures:bool)->Result<(),()> {
     let class=wide("RWinProcessMonitor");
     let title=wide("RWin — Диспетчер процессов");
     // SAFETY: NULL requests current executable module; cursor resource is standard IDC_ARROW.
@@ -1046,6 +1078,7 @@ pub fn run(smoke: bool, benchmark_smoke: bool, initial_mode:ProcessMode)->Result
     STATE.with(|slot| {
         let mut state=State::new();
         state.process_mode=initial_mode;
+        state.show_signatures=show_signatures;
         *slot.borrow_mut()=Some(state);
     });
     // SAFETY: registered class, live UTF-16 window name, top-level resizable popup with an independent caption.
@@ -1072,6 +1105,10 @@ pub fn run(smoke: bool, benchmark_smoke: bool, initial_mode:ProcessMode)->Result
         for expected in [ProcessMode::Tree,ProcessMode::Applications,ProcessMode::List] {
             with_state(|s|{s.toggle_process_mode();s.paint_now(hwnd);});
             painted &= with_state(|s|s.process_mode==expected && s.presented).unwrap_or(false);
+        }
+        for _ in 0..2 {
+            with_state(|s|{s.toggle_signatures();s.paint_now(hwnd);});
+            painted &= with_state(|s|s.frame.is_some() && s.presented).unwrap_or(false);
         }
         for _ in 0..3 {
             with_state(|s|{s.toggle_material(hwnd);s.paint_now(hwnd);});

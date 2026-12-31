@@ -4,6 +4,8 @@ use super::{ImagePaths, Memory, ProcessKey, RawProcess, RawSample, SystemInfo, S
 use std::{ffi::c_void, sync::Arc};
 use std::mem::size_of;
 
+pub(super) mod signature;
+
 type Handle = *mut c_void;
 const INVALID_HANDLE_VALUE: Handle = -1_isize as Handle;
 const TH32CS_SNAPPROCESS: u32 = 0x2;
