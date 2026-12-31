@@ -113,7 +113,7 @@ impl Metadata {
         if let Some(rx)=&self.pending {
             match rx.try_recv(){
                 Ok(batch)=>{
-                    changed=!batch.is_empty();
+                    changed = !batch.is_empty();
                     self.pending=None;
                     for (path,value) in batch {
                         if self.cache.len()>=128 {
