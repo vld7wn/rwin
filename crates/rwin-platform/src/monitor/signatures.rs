@@ -64,6 +64,33 @@ mod tests{
     use super::*;
     use std::time::{Instant,Duration};
     #[test]
+    fn live_process_worker_checks_real_identity(){
+        use std::{process::{Command,Stdio,Child},path::PathBuf};
+        struct Guard(Child);
+        impl Drop for Guard{fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
+        let cmd=PathBuf::from(std::env::var_os("SystemRoot").expect("Windows root")).join(r"System32\cmd.exe");
+        // Own disposable command interpreter, with its input pipe held open.
+        let child=Guard(Command::new(cmd).args(["/d","/q","/k"]).stdin(Stdio::piped())
+            .stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("disposable cmd"));
+        let mut sampler=super::super::Sampler::default();
+        let mut monitor=SignatureMonitor::default();
+        let started=Instant::now();
+        let mut observed=None;
+        while started.elapsed()<Duration::from_secs(10){
+            let snapshot=sampler.sample().expect("native process snapshot");
+            if let Some(key)=snapshot.processes.iter().find(|r|r.pid==child.0.id()).and_then(|r|r.key){
+                observed=Some(key);
+                monitor.tick(&snapshot,[key]);
+                if monitor.cache.contains_key(&key){break;}
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let key=observed.expect("observe exact creation identity");
+        assert!(monitor.cache.contains_key(&key),"worker did not return a result");
+        if std::env::var_os("GITHUB_ACTIONS").is_some(){assert!(monitor.confirmed(Some(key)),"CI live system process did not verify");}
+        assert!(!monitor.confirmed(Some(ProcessKey{creation:key.creation.wrapping_add(1),..key})));
+    }
+    #[test]
     fn badges_are_identity_bound_expire_and_do_not_inherit_missing_results(){
         let key=ProcessKey{pid:42,creation:123};
         let mut monitor=SignatureMonitor::default();

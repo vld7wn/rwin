@@ -316,6 +316,23 @@ mod tests{
         assert!(!verifier.check(ProcessKey{pid:std::process::id(),creation:1}).verified);
     }
     #[test]
+    fn misleading_name_cannot_bypass_authenticode(){
+        // Test a fake svchost in an isolated temporary directory accepted as the
+        // fixture root. This exercises the trust provider, not only the path gate.
+        let root=std::env::temp_dir().join(format!("rwin-signature-fixture-{}",std::process::id()));
+        std::fs::create_dir(&root).expect("new isolated fixture directory");
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        let fixture=Fixture(root);
+        let root=std::fs::canonicalize(&fixture.0).expect("canonical fixture root");
+        let path=root.join("svchost.exe");
+        std::fs::copy(std::env::current_exe().unwrap(),&path).expect("copy test executable");
+        let mut verifier=Verifier::new();
+        verifier.root=root.to_str().map(str::to_owned);
+        assert!(open_candidate(path.to_str().unwrap(),verifier.root.as_deref().unwrap()).is_some());
+        assert!(!verifier.check_path(path.to_str().unwrap()).verified);
+    }
+    #[test]
     fn real_windows_file_verification_smoke(){
         let mut verifier=Verifier::new();
         let root=verifier.root.clone().unwrap();
@@ -325,8 +342,9 @@ mod tests{
             eprintln!("Windows local trust: {name}: {}",result.verified);
             confirmed+=usize::from(result.verified);
         }
-        // A missing/stale revocation cache is a legitimate fail-closed result.
-        // CI prints the actual number; never weaken policy to force a positive.
+        // Outside CI a missing/stale local trust cache is a legitimate fail-closed result.
+        // A release runner must demonstrate at least one successful real verification.
         eprintln!("Windows locally confirmed fixtures: {confirmed}/4");
+        if std::env::var_os("GITHUB_ACTIONS").is_some(){assert!(confirmed>0,"CI did not demonstrate any positive signature verification");}
     }
 }

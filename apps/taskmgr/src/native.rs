@@ -220,7 +220,7 @@ impl State {
     fn visible(&self) -> usize { ((self.height - FOOTER - self.rows_y()).max(0) / self.row_height()) as usize }
     fn toggle_signatures(&mut self){
         self.cancel_benchmark("изменён режим проверки подписей");
-        self.show_signatures=!self.show_signatures;
+        self.show_signatures = !self.show_signatures;
         self.refresh_view();
     }
     fn configure_glass(&mut self,hwnd:Handle) {

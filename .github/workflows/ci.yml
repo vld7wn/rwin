@@ -120,6 +120,24 @@ jobs:
             }
           }
 
+      - name: Compact baseline with signature worker disabled
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$PWD\target\release\rwin-taskmgr.exe" -ArgumentList "--no-signatures" -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            if ($p.HasExited) { throw 'Monitor exited before benchmark' }
+            $json = & .\scripts\benchmark\measure-rwin.ps1 -Seconds 10 -SampleSeconds 2 -ProcessId $p.Id -Mode normal
+            $json | Write-Output
+            $data = $json | ConvertFrom-Json
+            if ($data.sample_count -lt 2 -or $data.working_set_mean_mib -le 0 -or $data.elapsed_seconds -lt 10) { throw 'Invalid compact baseline' }
+          } finally {
+            if (-not $p.HasExited) {
+              if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(5000)) { $p.Kill() }
+            }
+          }
+
       - name: Verify static runtime and package
         if: runner.os == 'Windows'
         shell: pwsh
