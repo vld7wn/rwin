@@ -268,12 +268,12 @@ fn process_image(key:ProcessKey)->Option<(OwnedHandle,String)>{
 #[derive(Clone,Copy)]
 pub(in crate::monitor) struct ResultAt{pub verified:bool,pub checked:Instant}
 impl ResultAt{fn unknown()->Self{Self{verified:false,checked:Instant::now()}}}
-pub(in crate::monitor) struct Verifier{api:Option<Api>,root:Option<String>,cache:HashMap<FileId,ResultAt>}
+pub(in crate::monitor) struct Verifier{root:Option<String>,cache:HashMap<FileId,ResultAt>}
 impl Verifier {
     pub(in crate::monitor) fn new()->Self {
         // SAFETY: current worker thread pseudohandle; lower its priority, not the UI/process priority.
         unsafe{SetThreadPriority(GetCurrentThread(),-1);}
-        Self{api:None,root:windows_dir(),cache:HashMap::new()}
+        Self{root:windows_dir(),cache:HashMap::new()}
     }
     pub(in crate::monitor) fn check(&mut self,key:ProcessKey)->ResultAt {
         let Some((_process,path))=process_image(key) else{return ResultAt::unknown();};
@@ -287,8 +287,9 @@ impl Verifier {
         if self.cache.len()>=FILE_CACHE_MAX {
             if let Some(old)=self.cache.iter().min_by_key(|(_,r)|r.checked).map(|(k,_)|*k){self.cache.remove(&old);}
         }
-        if self.api.is_none(){self.api=Api::load();}
-        let Some(api)=&self.api else{return ResultAt::unknown();};
+        // Release our DLL references after each uncached file. WinTrust state
+        // and catalog contexts close before Api drops; cached files never reload it.
+        let Some(api)=Api::load() else{return ResultAt::unknown();};
         let verified=match api.embedded(file.0,&path){
             TrustOutcome::Verified=>true,
             TrustOutcome::NoSignature=>api.catalog(file.0,&path,"SHA256") || api.catalog(file.0,&path,"SHA1"),
