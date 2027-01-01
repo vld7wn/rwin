@@ -111,6 +111,15 @@ jobs:
           set -euo pipefail
           _rustexplorer-linked-preview/bin/RustExplorer.exe --version 2>&1 | tee _rustexplorer-logs/version.log
           grep -F '51.2' _rustexplorer-logs/version.log
+      - name: Open real GTK window on Windows and close normally
+        if: success() && hashFiles('_rustexplorer-linked-preview/bin/RustExplorer.exe') != ''
+        timeout-minutes: 3
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/smoke-window.ps1)" \
+            -Preview "$(cygpath -w _rustexplorer-linked-preview)" \
+            -Logs "$(cygpath -w _rustexplorer-logs)"
       - name: Preserve linked development snapshot (not a release)
         if: always()
         uses: actions/upload-artifact@v4

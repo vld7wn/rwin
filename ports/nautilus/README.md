@@ -1,7 +1,7 @@
 # RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.8)
 
 This is the actual GNOME Files codebase, not another file-manager UI.
-It is an **initial source/patch checkpoint**, not an executable or a Windows build.
+This repository is the source/patch checkpoint. CI builds the original C/GTK application for Windows x64; it is not a signed release.
 
 ## Directory structure
 
@@ -51,8 +51,8 @@ upstream files are never changed.
 Четыре пакета больше не требуются в Windows-ветке конфигурации Meson.
 Meson configure для Windows UCRT64 прошёл (CI 53126479375), компиляция
 C/GTK завершена: 314/314 целей, RustExplorer.exe скомпонован.
-Командный запуск --version подтверждён; 15/17 штатных наборов прошли.
-GUI и две последние регрессии ещё не подтверждены.
+Командный запуск --version и 17/17 штатных наборов подтверждены (CI 53136495376).
+Проверка настоящего GUI выполняется отдельно, в одноразовой Windows CI-среде.
 Подробности: `../../docs/explorer/nautilus-port-audit.md`.
 
 Checkpoint 0.3 adds native Windows Properties through the system Shell; POSIX UID/GID and chmod editing is not mapped to Windows ACLs. The system Security page handles actual Windows permissions. Runtime Windows verification is pending.

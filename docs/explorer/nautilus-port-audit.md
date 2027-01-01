@@ -387,3 +387,10 @@ upstream Meson options; Windows configure ещё не делался.
 - Win32 test verifies IO_REPARSE_TAG_SYMLINK and actual volume/file ID of link and target via Win32 handles, rather than expecting Unix-like GIO file type. Existing test still asserts originals present after link/undo/redo.
 - Recursive delete and test cleanup remove the reparse object itself (RemoveDirectoryW/DeleteFileW); do not traverse it if removal fails. Check again before enumeration. Not a complete race-proof reparse audit; further NTFS copy/delete adversarial tests needed.
 - Linked development artifact now retains hidden source files listed in its checksum manifest; original source is verified against pinned tree and no secrets are copied.
+
+## CI run 53136495376 — all 17 native suites pass
+
+- Windows: 314/314 native build targets, all 17 original displayless suites pass (bookmark external changes, native links/undo/redo, archive extraction, file operations and others). 319/319 portable checks, 2/2 GLib starred-store cases and 46/46 Autoar path checks pass.
+- x64 preview with 124 locales and --version success, artifact 18401440341, SHA256 e08277b5eeec6cdd420d170b1690dcf544496b3a188e5ed7e96c1dcdd03717a1.
+- https://github.com/vld7wn/rwin/actions/runs/53136495376/artifacts/18401440341
+- Next: a separate GUI smoke test opens a uniquely named temporary directory and verifies a responsive native window and normal shutdown. Optional PrintWindow capture is actual window pixels only. No user system settings or real data touched. Full visual parity and performance not implied by this smoke test.
