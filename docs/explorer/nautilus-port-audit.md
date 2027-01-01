@@ -400,3 +400,9 @@ upstream Meson options; Windows configure ещё не делался.
 - Four portable tests of the PE import-closure audit pass (transitive graphs with loops, unresolved dependencies, OS-library shadowing and import name parsing).
 - A dedicated Windows CI step will record recursive application/UCRT64 DLL dependencies, SHA-256, exact installed package ownership/version and known resource paths. This is diagnostic only; runtime DLLs are not redistributed. Runtime-loaded plug-ins and image loaders are not covered by the static import audit.
 - The GUI smoke JSON is written only after normal shutdown, so it cannot report success before that final condition is checked.
+
+## CI run 53166764012 — repeat detected a sharing violation
+
+- All 314 build targets linked and the other 16 upstream suites passed. An intermittent permission-denied during the asynchronous bookmark test's read of the native replaced file failed the test. The GUI step was skipped, not passed.
+- Patch 0022 bounds retries of transient Windows permission-denied/busy errors to eight 25 ms sleeps on worker threads and in the test polling helper. Persistent errors are not hidden; an unreadable original file is not overwritten on initial load. Linux behavior is unchanged.
+- CI will repeat the actual bookmark suite before assessing stability; the GUI check runs on the successfully linked executable even when an independent test suite fails, producing diagnostic evidence without promoting a failed run to a release.

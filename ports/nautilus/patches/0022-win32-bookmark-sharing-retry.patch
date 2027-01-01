@@ -1,0 +1,150 @@
+From 11cc72f712ce7060ac2b42437afd713d2b496354 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 19:39:40 +0300
+Subject: [PATCH] Retry bounded Windows bookmark sharing violations without
+ overwriting unread files
+
+---
+ src/nautilus-bookmark-list.c      | 56 ++++++++++++++++++++++++++++++-
+ test/displayless/test-bookmarks.c | 22 ++++++++++++
+ 2 files changed, 77 insertions(+), 1 deletion(-)
+
+diff --git a/src/nautilus-bookmark-list.c b/src/nautilus-bookmark-list.c
+index f5b8aed..da5572e 100644
+--- a/src/nautilus-bookmark-list.c
++++ b/src/nautilus-bookmark-list.c
+@@ -490,6 +490,15 @@ load_callback (GObject      *source_object,
+     g_autolist (NautilusBookmark) bookmarks_to_merge = NULL;
+ 
+     g_clear_object (&self->load_cancellable);
++#ifdef G_OS_WIN32
++    /* An unreadable existing file is not an empty file. Never overwrite it
++     * with bookmarks accumulated before the first successful load. */
++    if (error != NULL && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
++    {
++        g_warning ("Unable to get contents of the bookmarks file: %s", error->message);
++        return;
++    }
++#endif
+     self->loaded_once = TRUE;
+ 
+     if (error != NULL)
+@@ -584,6 +593,26 @@ load_callback (GObject      *source_object,
+     g_strfreev (lines);
+ }
+ 
++#ifdef G_OS_WIN32
++/* GIO can report a sharing violation during Windows atomic replacement as
++ * PERMISSION_DENIED. Retry only bounded, potentially transient errors on a
++ * worker thread, never the main context. Persistent ACL errors remain errors. */
++static gboolean
++bookmark_io_retry (GError       *error,
++                   GCancellable *cancellable,
++                   guint         attempt)
++{
++    if (attempt >= 8 || g_cancellable_is_cancelled (cancellable) ||
++        (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED) &&
++         !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_BUSY)))
++    {
++        return FALSE;
++    }
++    g_usleep (25 * 1000);
++    return !g_cancellable_is_cancelled (cancellable);
++}
++#endif
++
+ static void
+ load_io_thread (GTask        *task,
+                 gpointer      source_object,
+@@ -591,12 +620,24 @@ load_io_thread (GTask        *task,
+                 GCancellable *cancellable)
+ {
+     GFile *file;
+-    gchar *contents;
++    gchar *contents = NULL;
+     GError *error = NULL;
+ 
+     file = g_object_ref (NAUTILUS_BOOKMARK_LIST (source_object)->file);
+ 
++#ifdef G_OS_WIN32
++    for (guint attempt = 0; ; attempt++)
++    {
++        if (g_file_load_contents (file, cancellable, &contents, NULL, NULL, &error) ||
++            !bookmark_io_retry (error, cancellable, attempt))
++        {
++            break;
++        }
++        g_clear_error (&error);
++    }
++#else
+     g_file_load_contents (file, cancellable, &contents, NULL, NULL, &error);
++#endif
+     g_object_unref (file);
+ 
+     if (error != NULL)
+@@ -704,10 +745,23 @@ save_io_thread (GTask        *task,
+ 
+     contents = (gchar *) g_task_get_task_data (task);
+ 
++#ifdef G_OS_WIN32
++    for (guint attempt = 0; ; attempt++)
++    {
++        success = g_file_replace_contents (file, contents, strlen (contents),
++                                           NULL, FALSE, 0, NULL, cancellable, &error);
++        if (success || !bookmark_io_retry (error, cancellable, attempt))
++        {
++            break;
++        }
++        g_clear_error (&error);
++    }
++#else
+     success = g_file_replace_contents (file,
+                                        contents, strlen (contents),
+                                        NULL, FALSE, 0, NULL,
+                                        cancellable, &error);
++#endif
+ 
+     if (error != NULL)
+     {
+diff --git a/test/displayless/test-bookmarks.c b/test/displayless/test-bookmarks.c
+index 5f310da..97b0ad8 100644
+--- a/test/displayless/test-bookmarks.c
++++ b/test/displayless/test-bookmarks.c
+@@ -147,12 +147,34 @@ file_has_string (GFile      *file,
+     g_autofree char *content = NULL;
+     gsize length;
+ 
++#ifdef G_OS_WIN32
++    /* This polling helper reads exactly while the asynchronous test writer
++     * may commit a rename. Retrying a sharing violation does not suppress
++     * a persistent failure or relax the expected file contents. */
++    for (guint attempt = 0; ; attempt++)
++    {
++        if (g_file_load_contents (file, NULL, &content, &length, NULL, &error))
++        {
++            break;
++        }
++        if (attempt >= 8 ||
++            (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED) &&
++             !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_BUSY)))
++        {
++            g_warning ("Failed to load file contents: %s", error->message);
++            return FALSE;
++        }
++        g_clear_error (&error);
++        g_usleep (25 * 1000);
++    }
++#else
+     if (!g_file_load_contents (file, NULL, &content, &length, NULL, &error))
+     {
+         g_warning ("Failed to load file contents: %s", error->message);
+ 
+         return FALSE;
+     }
++#endif
+ 
+     return g_strstr_len (content, length, string) != NULL;
+ }
+-- 
+2.56.1
+

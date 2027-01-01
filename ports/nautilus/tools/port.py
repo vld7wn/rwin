@@ -35,6 +35,7 @@ PATCHES = (
     "0019-win32-native-symlinks.patch",
     "0020-win32-serialized-bookmark-writes.patch",
     "0021-win32-reparse-aware-link-tests.patch",
+    "0022-win32-bookmark-sharing-retry.patch",
 )
 EXPECTED_COMMIT = "e77b8eed669fa68aad6dc50d86e2f971fe591b67"
 EXPECTED_TREE = "1e3295f38644947223c54c4df55aed07494c8cc3"

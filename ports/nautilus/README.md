@@ -7,7 +7,7 @@ This repository is the source/patch checkpoint. CI builds the original C/GTK app
 
 - `upstream/` — untouched Nautilus 51.2. All 565 Git blobs match the upstream commit.
 - `upstream-manifest.json` — original file names, modes, lengths and blob SHA-1 hashes.
-- `patches/` — twenty-one ordered port patches (including the original three).
+- `patches/` — twenty-two ordered port patches (including the original three).
 - `tools/port.py` — offline verification, non-overwriting preparation and host test.
 - `tests/` — portable Windows filename and logical-drive model tests.
 - `LICENSE` — GNU GPL version 3 text copied from upstream.
@@ -106,3 +106,9 @@ package owners and versions plus DLL hashes, and reports unresolved imports.
 It never copies system/runtime DLLs. Runtime-loaded plug-ins and resource data
 still require separate testing. Four independent audit logic tests cover cycles,
 missing dependencies, reserved system DLL shadowing and import parsing.
+
+CI 53166764012 reproduced an intermittent Windows sharing violation during a
+bookmark test's read of an asynchronously replaced file. Patch 0022 adds a
+bounded retry in Windows worker I/O and the test polling helper; persistent
+errors remain failures and an unreadable initial bookmark file is not treated
+as empty. Native repeat verification is pending.
