@@ -373,3 +373,11 @@ upstream Meson options; Windows configure ещё не делался.
 - Link access violation and external bookmark timeout remain in this run because it predates patches 0018 and 0019.
 - Stage script in this run still used the old translation name; the corrected script and all 19 patches are being tested in run 53135438115.
 - https://github.com/vld7wn/rwin/actions/runs/53135061688
+
+## CI run 53135438115 — linked development snapshot and version confirmed
+
+- 314/314 native build targets completed; 15/17 upstream suites passed without timeout. Remaining failures: GIO reports a native symlink as regular file, and concurrent bookmark replacement hit Windows sharing denial.
+- Staged actual x64 PE binary, extension DLL, Autoar DLL, compiled schemas, 124 locales (including Russian), original Nautilus/Autoar source and patches.
+- Actual executable started in UCRT64 and printed GNOME nautilus 51.2 via --version. No claim that a window was opened.
+- Development artifact, not standalone or signed: https://github.com/vld7wn/rwin/actions/runs/53135438115/artifacts/18399687859
+- 0020 binds each bookmark object to a fixed GFile at construction and serializes Windows writes, coalescing latest state. Test waits for pending changes before temporary-directory cleanup. Native verification pending.

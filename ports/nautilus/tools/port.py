@@ -33,6 +33,7 @@ PATCHES = (
     "0017-win32-archive-types-permission-tests.patch",
     "0018-win32-bookmark-monitor.patch",
     "0019-win32-native-symlinks.patch",
+    "0020-win32-serialized-bookmark-writes.patch",
 )
 EXPECTED_COMMIT = "e77b8eed669fa68aad6dc50d86e2f971fe591b67"
 EXPECTED_TREE = "1e3295f38644947223c54c4df55aed07494c8cc3"

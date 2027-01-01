@@ -1,0 +1,147 @@
+From ea55c1178165aa40a5ca969eab2fe080efa01173 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 15:09:10 +0300
+Subject: [PATCH] Serialize bookmark replacements and bind workers to their own
+ path
+
+---
+ src/nautilus-bookmark-list.c      | 30 ++++++++++++++++++++++++++----
+ test/displayless/test-bookmarks.c |  8 ++++++++
+ 2 files changed, 34 insertions(+), 4 deletions(-)
+
+diff --git a/src/nautilus-bookmark-list.c b/src/nautilus-bookmark-list.c
+index c6a8ad4..f5b8aed 100644
+--- a/src/nautilus-bookmark-list.c
++++ b/src/nautilus-bookmark-list.c
+@@ -44,9 +44,11 @@ struct _NautilusBookmarkList
+     GObject parent_instance;
+ 
+     GList *list;
++    GFile *file;
+     GFileMonitor *monitor;
+ #ifdef G_OS_WIN32
+     guint monitor_reload_id;
++    gboolean save_pending;
+ #endif
+     GCancellable *load_cancellable;
+     GCancellable *save_cancellable;
+@@ -67,6 +69,7 @@ static GQuark      nautilus_bookmark_list_error_quark (void);
+ 
+ static void        nautilus_bookmark_list_load_file (NautilusBookmarkList *bookmarks);
+ static void        nautilus_bookmark_list_save_file (NautilusBookmarkList *bookmarks);
++static void        save_file_async (NautilusBookmarkList *self);
+ 
+ G_DEFINE_FINAL_TYPE (NautilusBookmarkList, nautilus_bookmark_list, G_TYPE_OBJECT)
+ 
+@@ -165,6 +168,7 @@ do_finalize (GObject *object)
+     }
+ 
+     clear (self);
++    g_clear_object (&self->file);
+ 
+     G_OBJECT_CLASS (nautilus_bookmark_list_parent_class)->finalize (object);
+ }
+@@ -206,7 +210,7 @@ bookmark_monitor_changed_cb (GFileMonitor      *monitor,
+ {
+ #ifdef G_OS_WIN32
+     NautilusBookmarkList *self = NAUTILUS_BOOKMARK_LIST (user_data);
+-    g_autoptr (GFile) file = nautilus_bookmark_list_get_file ();
++    GFile *file = self->file;
+     /* Watch the parent directory: Windows atomic replacement can invalidate
+      * an individual file watch. Coalesce rename/create/change notifications. */
+     if ((child != NULL && g_file_equal (child, file)) ||
+@@ -231,7 +235,7 @@ bookmark_monitor_changed_cb (GFileMonitor      *monitor,
+ static void
+ nautilus_bookmarks_monitor_file (NautilusBookmarkList *bookmarks)
+ {
+-    g_autoptr (GFile) file = nautilus_bookmark_list_get_file ();
++    GFile *file = bookmarks->file;
+ 
+ #ifdef G_OS_WIN32
+     g_autoptr (GFile) parent = g_file_get_parent (file);
+@@ -261,6 +265,7 @@ nautilus_bookmarks_monitor_file (NautilusBookmarkList *bookmarks)
+ static void
+ nautilus_bookmark_list_init (NautilusBookmarkList *bookmarks)
+ {
++    bookmarks->file = nautilus_bookmark_list_get_file ();
+     nautilus_bookmark_list_load_file (bookmarks);
+     nautilus_bookmarks_monitor_file (bookmarks);
+ }
+@@ -589,7 +594,7 @@ load_io_thread (GTask        *task,
+     gchar *contents;
+     GError *error = NULL;
+ 
+-    file = nautilus_bookmark_list_get_file ();
++    file = g_object_ref (NAUTILUS_BOOKMARK_LIST (source_object)->file);
+ 
+     g_file_load_contents (file, cancellable, &contents, NULL, NULL, &error);
+     g_object_unref (file);
+@@ -656,6 +661,14 @@ save_callback (GObject      *source_object,
+         g_warning ("Unable to replace contents of the bookmarks file.");
+     }
+ 
++#ifdef G_OS_WIN32
++    if (self->save_pending)
++    {
++        self->save_pending = FALSE;
++        save_file_async (self);
++        return;
++    }
++#endif
+     /* re-enable bookmark file monitoring */
+     nautilus_bookmarks_monitor_file (self);
+ }
+@@ -671,7 +684,7 @@ save_io_thread (GTask        *task,
+         return;
+     }
+ 
+-    g_autoptr (GFile) file = nautilus_bookmark_list_get_file ();
++    g_autoptr (GFile) file = g_object_ref (NAUTILUS_BOOKMARK_LIST (source_object)->file);
+     g_autoptr (GFile) parent = g_file_get_parent (file);
+     const gchar *path = g_file_peek_path (parent);
+     gchar *contents;
+@@ -716,6 +729,15 @@ save_file_async (NautilusBookmarkList *self)
+         return;
+     }
+ 
++#ifdef G_OS_WIN32
++    /* Cancelling a GTask cannot reliably interrupt a native file replace
++     * already underway. Serialize writes and coalesce the latest state. */
++    if (self->save_cancellable != NULL)
++    {
++        self->save_pending = TRUE;
++        return;
++    }
++#endif
+     g_autoptr (GTask) task = NULL;
+     GString *bookmark_string = g_string_new (NULL);
+ 
+diff --git a/test/displayless/test-bookmarks.c b/test/displayless/test-bookmarks.c
+index c373e29..5f310da 100644
+--- a/test/displayless/test-bookmarks.c
++++ b/test/displayless/test-bookmarks.c
+@@ -60,6 +60,8 @@ setup_tmp_bookmarks_file (const char *tmp_dir)
+     return g_steal_pointer (&bookmarks_list_file);
+ }
+ 
++static gboolean file_has_string (GFile *file, const char *string);
++
+ static void
+ test_bookmark_list_basic (void)
+ {
+@@ -114,6 +116,12 @@ test_bookmark_list_basic (void)
+     g_assert_cmpint (g_list_length (bookmark_list), ==, 1);
+     g_assert_true (g_file_equal (nautilus_bookmark_get_location (bookmark_list->data), bookmark2));
+ 
++    /* Do not remove the test directory while its asynchronous writer is active. */
++    g_autofree char *uri1 = g_file_get_uri (bookmark1);
++    g_autofree char *uri2 = g_file_get_uri (bookmark2);
++    ITER_CONTEXT_WHILE (!file_has_string (bookmarks_list_file, uri2) ||
++                        file_has_string (bookmarks_list_file, uri1));
++    g_clear_object (&list);
+     test_clear_tmp_dir ();
+ }
+ 
+-- 
+2.56.1
+
