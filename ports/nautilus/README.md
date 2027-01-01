@@ -145,5 +145,9 @@ adapter. It copies typed metadata and hashes the Shell parsing identity,
 re-enumerates actual native items before restoring the selected token, refuses
 occupied destinations, invokes the native `undelete` verb without suppressing
 Shell confirmations, and checks disappearance plus restored original path.
-It does not read or move physical $Recycle.Bin storage. Integration with the
-original Nautilus view is the next stage; native fixture CI is pending.
+It does not read or move physical $Recycle.Bin storage. Patch 0024 compiled on Windows but its native fixture test could not find the
+exact original path (CI 53190374541). All 17 other displayless suites passed.
+Patch 0025 adds the process-local read-only trash URI view, native selection
+restore, and diagnostics for the actual Shell original-path metadata.
+Native Windows verification is pending; file opening inside the bin, selected
+permanent deletion, and exact undo are intentionally not yet enabled.

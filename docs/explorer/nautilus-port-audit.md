@@ -440,3 +440,9 @@ upstream Meson options; Windows configure ещё не делался.
 - Restore searches fresh native items for the exact unique identity, refuses existing/inaccessible destination, uses Shell's canonical `undelete` command without suppressing confirmation, and verifies destination exists and token disappeared. Invalid and stale tokens fail closed. No UI integration claim yet.
 - New native test is opt-in only on disposable GitHub Actions: two same-name Unicode files from distinct directories, occupied destination protection, exact restored bytes, stale token rejection, nested directory restore. Tests create unique own fixtures; never empty the Recycle Bin. Pending Windows compilation/runtime verification. Existing native GUI checkpoint remains the last confirmed whole-app build.
 - API references: https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid ; https://devblogs.microsoft.com/oldnewthing/20110830-00/?p=9773%2F ; https://devblogs.microsoft.com/oldnewthing/20110901-00/?p=9753%2F ; https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-icontextmenu-invokecommand .
+
+## Recycle Bin integration — patch 0025
+
+- CI 53190374541 compiled patch 0024 on Windows; 17 original displayless suites passed, native Recycle Bin fixture test failed to find its exact original path. This is not a validated restore implementation.
+- Patch 0025 registers a process-local GIO trash URI adapter for Nautilus's original directory view, not a second GUI. It uses opaque identities, typed metadata, bounded snapshot cache and a low-priority directory monitor; it routes the original restore action to the native adapter. Windows fuzzy trash undo is disabled until exact identities can be captured.
+- No selected permanent delete, copying, opening contents of deleted folders or arbitrary move through the virtual backend yet. Failure is explicit. Added guarded diagnostics and virtual-root tests; Windows build and fixture results pending.

@@ -1,0 +1,877 @@
+From 18158086e249d13034be0e7d8e7a26384666b8f4 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 23:00:04 +0300
+Subject: [PATCH] Expose native Recycle Bin through Nautilus trash URI and
+ restore selection
+
+---
+ src/meson.build                           |   2 +
+ src/nautilus-file-operations.c            |   5 +
+ src/nautilus-file-utilities.c             |  79 ++++
+ src/nautilus-main.c                       |   7 +
+ src/nautilus-win32-trash-gfile.c          | 516 ++++++++++++++++++++++
+ src/nautilus-win32-trash-gfile.h          |  12 +
+ src/nautilus-win32-trash.c                |  25 +-
+ test/displayless/test-win32-recycle-bin.c |  65 +++
+ 8 files changed, 707 insertions(+), 4 deletions(-)
+ create mode 100644 src/nautilus-win32-trash-gfile.c
+ create mode 100644 src/nautilus-win32-trash-gfile.h
+
+diff --git a/src/meson.build b/src/meson.build
+index bdbbdd6..139de59 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -191,6 +191,8 @@ libnautilus_sources = [
+   'nautilus-platform.h',
+   'nautilus-win32-trash.c',
+   'nautilus-win32-trash.h',
++  'nautilus-win32-trash-gfile.c',
++  'nautilus-win32-trash-gfile.h',
+   'nautilus-win32-drive-model.h',
+   'nautilus-program-choosing.c',
+   'nautilus-program-choosing.h',
+diff --git a/src/nautilus-file-operations.c b/src/nautilus-file-operations.c
+index 79168ca..3165c38 100644
+--- a/src/nautilus-file-operations.c
++++ b/src/nautilus-file-operations.c
+@@ -2022,10 +2022,15 @@ setup_delete_job (GList                          *files,
+         inhibit_power_manager ((CommonJob *) job, _("Deleting Files"));
+     }
+ 
++#ifndef G_OS_WIN32
+     if (!nautilus_file_undo_manager_is_operating () && try_trash)
+     {
+         job->common.undo_info = nautilus_file_undo_info_trash_new (g_list_length (files));
+     }
++#endif
++    /* Windows restore uses exact Shell entry identities, not the upstream
++     * path/time heuristic. Do not publish a guessed trash undo record until
++     * native recycling captures that identity at the operation boundary. */
+ 
+     return job;
+ }
+diff --git a/src/nautilus-file-utilities.c b/src/nautilus-file-utilities.c
+index 6ff650c..e7e2227 100644
+--- a/src/nautilus-file-utilities.c
++++ b/src/nautilus-file-utilities.c
+@@ -22,6 +22,11 @@
+ #include <config.h>
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-platform.h"
++#ifdef G_OS_WIN32
++#include "nautilus-win32-trash.h"
++#include "nautilus-win32-trash-gfile.h"
++#include "nautilus-directory-private.h"
++#endif
+ 
+ #include "nautilus-application.h"
+ #include "nautilus-file.h"
+@@ -551,6 +556,7 @@ nautilus_location_list_from_file_list (GList *files)
+     return g_list_reverse (locations);
+ }
+ 
++#ifndef G_OS_WIN32
+ typedef struct
+ {
+     GHashTable *original_dirs_hash;
+@@ -630,11 +636,83 @@ restore_files_ensure_parent_directories (GHashTable *original_dirs_hash,
+     g_task_run_in_thread (ensure_dirs_task, ensure_dirs_task_thread_func);
+     g_object_unref (ensure_dirs_task);
+ }
++#endif
++
++#ifdef G_OS_WIN32
++/* The original view action keeps its selection and dialog conventions. A
++ * Windows trash item must be explicitly restored through the Shell by its
++ * opaque identity, never copied/moved from an invented filesystem path. */
++static void
++win32_restore_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
++{
++    GPtrArray *ids = data;
++    for (guint i = 0; i < ids->len; i++)
++    {
++        g_autoptr (GError) error = NULL;
++        if (!nautilus_win32_trash_restore (g_ptr_array_index (ids, i), cancellable, &error))
++        {
++            /* Stop on the first failure; earlier completed restores are not
++             * rolled back or retried. Refresh the actual bin afterward. */
++            g_task_return_error (task, g_steal_pointer (&error));
++            return;
++        }
++    }
++    g_task_return_boolean (task, TRUE);
++}
++
++static void
++win32_restore_ready (GObject *source, GAsyncResult *res, gpointer data)
++{
++    g_autoptr (GError) error = NULL;
++    gboolean success = g_task_propagate_boolean (G_TASK (res), &error);
++    nautilus_win32_trash_invalidate ();
++    g_autoptr (GFile) bin = g_file_new_for_uri (SCHEME_TRASH ":///");
++    g_autoptr (NautilusDirectory) directory = nautilus_directory_get_existing (bin);
++    if (directory != NULL)
++    {
++        nautilus_directory_force_reload (directory);
++    }
++    if (!success && error != NULL)
++    {
++        nautilus_show_ok_dialog (_("The item cannot be restored from trash"),
++                                 error->message, source != NULL ? GTK_WIDGET (source) : NULL);
++    }
++}
++
++static void
++win32_restore_selection (GList *files, GtkWindow *parent_window)
++{
++    g_autoptr (GPtrArray) ids = g_ptr_array_new_with_free_func (g_free);
++    for (GList *l = files; l != NULL; l = l->next)
++    {
++        g_autoptr (GFile) location = nautilus_file_get_location (NAUTILUS_FILE (l->data));
++        char *id = nautilus_win32_trash_file_dup_id (location);
++        if (id == NULL)
++        {
++            nautilus_show_ok_dialog (_("The item cannot be restored from trash"), NULL,
++                                     parent_window != NULL ? GTK_WIDGET (parent_window) : NULL);
++            return;
++        }
++        g_ptr_array_add (ids, id);
++    }
++    if (ids->len == 0)
++    {
++        return;
++    }
++    g_autoptr (GTask) task = g_task_new (parent_window, NULL, win32_restore_ready, NULL);
++    g_task_set_task_data (task, g_steal_pointer (&ids), (GDestroyNotify) g_ptr_array_unref);
++    g_task_run_in_thread (task, win32_restore_thread);
++}
++#endif
+ 
+ void
+ nautilus_restore_files_from_trash (GList     *files,
+                                    GtkWindow *parent_window)
+ {
++#ifdef G_OS_WIN32
++    win32_restore_selection (files, parent_window);
++    return;
++#else
+     GHashTable *original_dirs_hash;
+     g_autolist (NautilusFile) unhandled_files = NULL;
+ 
+@@ -656,6 +734,7 @@ nautilus_restore_files_from_trash (GList     *files,
+         restore_files_ensure_parent_directories (original_dirs_hash, parent_window);
+         g_hash_table_unref (original_dirs_hash);
+     }
++#endif
+ }
+ 
+ typedef struct
+diff --git a/src/nautilus-main.c b/src/nautilus-main.c
+index f14db57..ddb9579 100644
+--- a/src/nautilus-main.c
++++ b/src/nautilus-main.c
+@@ -33,6 +33,7 @@
+ #include <glib/gi18n.h>
+ #ifdef G_OS_WIN32
+ #include <glib/gwin32.h>
++#include "nautilus-win32-trash-gfile.h"
+ #endif
+ #include <gtk/gtk.h>
+ 
+@@ -89,6 +90,12 @@ main (int   argc,
+     }
+ #endif
+ 
++#ifdef G_OS_WIN32
++    if (!nautilus_win32_trash_register ())
++    {
++        g_warning ("Unable to register the process-local Windows Recycle Bin backend");
++    }
++#endif
+     nautilus_register_resource ();
+     /* Run the nautilus application. */
+     application = nautilus_application_new ();
+diff --git a/src/nautilus-win32-trash-gfile.c b/src/nautilus-win32-trash-gfile.c
+new file mode 100644
+index 0000000..8eb620e
+--- /dev/null
++++ b/src/nautilus-win32-trash-gfile.c
+@@ -0,0 +1,516 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include <config.h>
++#include "nautilus-win32-trash-gfile.h"
++
++#ifdef G_OS_WIN32
++#include "nautilus-win32-trash.h"
++#include <glib/gi18n.h>
++#include <string.h>
++
++/* A process-local, read-only virtual URI backend for the original Nautilus
++ * directory model. Native restore is explicitly routed to the Shell adapter;
++ * no file:// mapping, writing, moving to arbitrary destinations, reading
++ * physical recycle storage, or direct/permanent item deletion is allowed. */
++#define ROOT_URI "trash:///"
++#define SNAPSHOT_TTL (2 * G_USEC_PER_SEC)
++
++#define TYPE_TRASH_FILE (trash_file_get_type ())
++G_DECLARE_FINAL_TYPE (TrashFile, trash_file, TRASH, FILE, GObject)
++struct _TrashFile
++{
++    GObject parent;
++    char *id; /* NULL for root */
++};
++static void file_iface_init (GFileIface *iface);
++G_DEFINE_TYPE_WITH_CODE (TrashFile, trash_file, G_TYPE_OBJECT,
++                         G_IMPLEMENT_INTERFACE (G_TYPE_FILE, file_iface_init))
++
++/* Immutable snapshots shared by short-lived metadata lookups. No COM pointer
++ * or mutable GFileInfo is cached; fresh listing is always requested for the
++ * directory itself and for every mutation in the native adapter. */
++static GMutex snapshot_lock;
++static GPtrArray *cached_snapshot;
++static gint64 snapshot_time;
++static guint64 snapshot_generation;
++
++void
++nautilus_win32_trash_invalidate (void)
++{
++    g_mutex_lock (&snapshot_lock);
++    g_clear_pointer (&cached_snapshot, g_ptr_array_unref);
++    snapshot_time = 0;
++    snapshot_generation++;
++    g_mutex_unlock (&snapshot_lock);
++}
++
++static GPtrArray *
++get_snapshot (gboolean fresh, GCancellable *cancellable, GError **error)
++{
++    if (g_cancellable_set_error_if_cancelled (cancellable, error))
++    {
++        return NULL;
++    }
++    gint64 started = g_get_monotonic_time ();
++    g_mutex_lock (&snapshot_lock);
++    if (!fresh && cached_snapshot != NULL && started - snapshot_time < SNAPSHOT_TTL)
++    {
++        GPtrArray *items = g_ptr_array_ref (cached_snapshot);
++        g_mutex_unlock (&snapshot_lock);
++        return items;
++    }
++    guint64 generation = snapshot_generation;
++    g_mutex_unlock (&snapshot_lock);
++
++    GPtrArray *items = nautilus_win32_trash_list (cancellable, error);
++    if (items != NULL)
++    {
++        g_mutex_lock (&snapshot_lock);
++        if (snapshot_generation == generation && started >= snapshot_time)
++        {
++            g_clear_pointer (&cached_snapshot, g_ptr_array_unref);
++            cached_snapshot = g_ptr_array_ref (items);
++            snapshot_time = started;
++        }
++        g_mutex_unlock (&snapshot_lock);
++    }
++    return items;
++}
++
++static gboolean
++valid_id (const char *id)
++{
++    if (id == NULL || strlen (id) != 64)
++    {
++        return FALSE;
++    }
++    for (const char *p = id; *p; p++)
++    {
++        if (!g_ascii_isdigit (*p) && (*p < 'a' || *p > 'f'))
++        {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++static GFile *
++new_file (const char *id)
++{
++    TrashFile *file = g_object_new (TYPE_TRASH_FILE, NULL);
++    file->id = g_strdup (id);
++    return G_FILE (file);
++}
++
++char *
++nautilus_win32_trash_file_dup_id (GFile *file)
++{
++    return TRASH_IS_FILE (file) ? g_strdup (TRASH_FILE (file)->id) : NULL;
++}
++
++static GFile *
++uri_lookup (GVfs *vfs, const char *uri, gpointer user_data)
++{
++    /* The callback cannot block or perform IO. Reject authority, path traversal,
++     * nested paths, escaped separators, query/fragment and invented IDs. */
++    if (g_str_equal (uri, "trash:") || g_str_equal (uri, "trash:/") ||
++        g_str_equal (uri, "trash://") || g_str_equal (uri, ROOT_URI))
++    {
++        return new_file (NULL);
++    }
++    if (g_str_has_prefix (uri, ROOT_URI) && valid_id (uri + strlen (ROOT_URI)))
++    {
++        return new_file (uri + strlen (ROOT_URI));
++    }
++    return NULL;
++}
++
++gboolean
++nautilus_win32_trash_register (void)
++{
++    static gsize registered;
++    if (g_once_init_enter (&registered))
++    {
++        gboolean ok = g_vfs_register_uri_scheme (g_vfs_get_default (), "trash", uri_lookup,
++                                                  NULL, NULL, uri_lookup, NULL, NULL);
++        g_once_init_leave (&registered, ok ? 1 : 2);
++    }
++    return registered == 1;
++}
++
++static void
++trash_file_finalize (GObject *object)
++{
++    g_free (TRASH_FILE (object)->id);
++    G_OBJECT_CLASS (trash_file_parent_class)->finalize (object);
++}
++
++static void
++trash_file_class_init (TrashFileClass *klass)
++{
++    G_OBJECT_CLASS (klass)->finalize = trash_file_finalize;
++}
++
++static void trash_file_init (TrashFile *file) { }
++static GFile *file_dup (GFile *file) { return new_file (TRASH_FILE (file)->id); }
++static guint file_hash (GFile *file) { const char *id = TRASH_FILE (file)->id; return g_str_hash (id != NULL ? id : ROOT_URI); }
++static gboolean file_equal (GFile *a, GFile *b) { return TRASH_IS_FILE (b) && g_strcmp0 (TRASH_FILE (a)->id, TRASH_FILE (b)->id) == 0; }
++static gboolean file_is_native (GFile *file) { return FALSE; }
++static gboolean file_has_scheme (GFile *file, const char *scheme) { return g_ascii_strcasecmp (scheme, "trash") == 0; }
++static char *file_scheme (GFile *file) { return g_strdup ("trash"); }
++static char *file_basename (GFile *file) { const char *id = TRASH_FILE (file)->id; return g_strdup (id != NULL ? id : "/"); }
++static char *file_path (GFile *file) { return NULL; }
++static char *file_uri (GFile *file) { return g_strconcat (ROOT_URI, TRASH_FILE (file)->id != NULL ? TRASH_FILE (file)->id : "", NULL); }
++static GFile *file_parent (GFile *file) { return TRASH_FILE (file)->id != NULL ? new_file (NULL) : NULL; }
++static gboolean
++file_prefix (GFile *prefix, GFile *file)
++{
++    return TRASH_IS_FILE (file) && TRASH_FILE (prefix)->id == NULL && TRASH_FILE (file)->id != NULL;
++}
++static char *file_relative (GFile *parent, GFile *desc) { return file_prefix (parent, desc) ? g_strdup (TRASH_FILE (desc)->id) : NULL; }
++static GFile *
++file_resolve (GFile *file, const char *relative)
++{
++    if (TRASH_FILE (file)->id == NULL && valid_id (relative))
++    {
++        return new_file (relative);
++    }
++    /* A syntactically invalid or unsupported child must not become a native
++     * file or a different valid item. GIO's unknown URI backend fails safely. */
++    g_autofree char *escaped = g_uri_escape_string (relative, NULL, FALSE);
++    g_autofree char *uri = g_strconcat ("trash:///unsupported/", escaped, NULL);
++    return g_file_new_for_uri (uri);
++}
++static GFile *
++file_child_display (GFile *file, const char *name, GError **error)
++{
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                         "Recycle Bin does not support creating items by display name");
++    return NULL;
++}
++
++static GFileInfo *
++root_info (void)
++{
++    GFileInfo *info = g_file_info_new ();
++    g_file_info_set_name (info, "/");
++    g_file_info_set_display_name (info, _("Trash"));
++    g_file_info_set_edit_name (info, _("Trash"));
++    g_file_info_set_file_type (info, G_FILE_TYPE_DIRECTORY);
++    g_file_info_set_content_type (info, "inode/directory");
++    g_autoptr (GIcon) icon = g_themed_icon_new ("user-trash");
++    g_autoptr (GIcon) symbolic = g_themed_icon_new ("user-trash-symbolic");
++    g_file_info_set_icon (info, icon);
++    g_file_info_set_symbolic_icon (info, symbolic);
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_READ, TRUE);
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE, FALSE);
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE, FALSE);
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH, FALSE);
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_RENAME, FALSE);
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_EXECUTE, FALSE);
++    return info;
++}
++
++static GFileInfo *
++item_info (NautilusWin32TrashItem *item)
++{
++    GFileInfo *info = g_file_info_new ();
++    /* Internal child name is opaque and unique; display/edit/copy name is not
++     * used as identity, and original path is metadata only. */
++    g_file_info_set_name (info, item->id);
++    g_file_info_set_display_name (info, item->display_name);
++    g_autofree char *basename = item->original_path != NULL ? g_path_get_basename (item->original_path) : g_strdup (item->display_name);
++    g_file_info_set_edit_name (info, basename);
++    g_file_info_set_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_COPY_NAME, basename);
++    g_file_info_set_file_type (info, item->directory ? G_FILE_TYPE_DIRECTORY : G_FILE_TYPE_REGULAR);
++    g_autofree char *type = item->directory ? g_strdup ("inode/directory") : g_content_type_guess (basename, NULL, 0, NULL);
++    if (type != NULL)
++    {
++        g_file_info_set_content_type (info, type);
++    }
++    g_autoptr (GIcon) icon = item->directory ? g_themed_icon_new ("folder") :
++                            (type != NULL ? g_content_type_get_icon (type) : g_themed_icon_new ("text-x-generic"));
++    if (icon != NULL)
++    {
++        g_file_info_set_icon (info, icon);
++    }
++    if (item->has_size && item->size <= G_MAXINT64)
++    {
++        g_file_info_set_size (info, (goffset) item->size);
++    }
++    if (item->original_path != NULL)
++    {
++        g_file_info_set_attribute_byte_string (info, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH, item->original_path);
++    }
++    if (item->deleted_unix > 0)
++    {
++        g_autoptr (GDateTime) timestamp = g_date_time_new_from_unix_utc (item->deleted_unix);
++        if (timestamp != NULL)
++        {
++            g_autofree char *date = g_date_time_format_iso8601 (timestamp);
++            g_file_info_set_attribute_string (info, G_FILE_ATTRIBUTE_TRASH_DELETION_DATE, date);
++        }
++    }
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_READ, FALSE);
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE, FALSE);
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE, FALSE);
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH, FALSE);
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_RENAME, FALSE);
++    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_EXECUTE, FALSE);
++    return info;
++}
++
++static GFileInfo *
++file_query (GFile *file, const char *attributes, GFileQueryInfoFlags flags,
++            GCancellable *cancellable, GError **error)
++{
++    if (g_cancellable_set_error_if_cancelled (cancellable, error))
++    {
++        return NULL;
++    }
++    const char *id = TRASH_FILE (file)->id;
++    if (id == NULL)
++    {
++        return root_info ();
++    }
++    g_autoptr (GPtrArray) items = get_snapshot (FALSE, cancellable, error);
++    if (items == NULL)
++    {
++        return NULL;
++    }
++    for (guint i = 0; i < items->len; i++)
++    {
++        NautilusWin32TrashItem *item = g_ptr_array_index (items, i);
++        if (g_str_equal (id, item->id))
++        {
++            return item_info (item);
++        }
++    }
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "Recycle Bin item not found");
++    return NULL;
++}
++
++#define TYPE_TRASH_ENUMERATOR (trash_enumerator_get_type ())
++G_DECLARE_FINAL_TYPE (TrashEnumerator, trash_enumerator, TRASH, ENUMERATOR, GFileEnumerator)
++struct _TrashEnumerator
++{
++    GFileEnumerator parent;
++    GPtrArray *items;
++    guint position;
++};
++G_DEFINE_TYPE (TrashEnumerator, trash_enumerator, G_TYPE_FILE_ENUMERATOR)
++
++static GFileInfo *
++enumerator_next (GFileEnumerator *base, GCancellable *cancellable, GError **error)
++{
++    TrashEnumerator *self = TRASH_ENUMERATOR (base);
++    if (g_cancellable_set_error_if_cancelled (cancellable, error) || self->items == NULL || self->position >= self->items->len)
++    {
++        return NULL;
++    }
++    return item_info (g_ptr_array_index (self->items, self->position++));
++}
++static gboolean
++enumerator_close (GFileEnumerator *base, GCancellable *cancellable, GError **error)
++{
++    g_clear_pointer (&TRASH_ENUMERATOR (base)->items, g_ptr_array_unref);
++    return TRUE;
++}
++static void
++enumerator_finalize (GObject *object)
++{
++    g_clear_pointer (&TRASH_ENUMERATOR (object)->items, g_ptr_array_unref);
++    G_OBJECT_CLASS (trash_enumerator_parent_class)->finalize (object);
++}
++static void
++trash_enumerator_class_init (TrashEnumeratorClass *klass)
++{
++    GFileEnumeratorClass *base = G_FILE_ENUMERATOR_CLASS (klass);
++    base->next_file = enumerator_next;
++    base->close_fn = enumerator_close;
++    G_OBJECT_CLASS (klass)->finalize = enumerator_finalize;
++}
++static void trash_enumerator_init (TrashEnumerator *self) { }
++
++static GFileEnumerator *
++file_enumerate (GFile *file, const char *attributes, GFileQueryInfoFlags flags,
++                GCancellable *cancellable, GError **error)
++{
++    if (TRASH_FILE (file)->id != NULL)
++    {
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                             "Restore the folder before opening its contents");
++        return NULL;
++    }
++    GPtrArray *items = get_snapshot (TRUE, cancellable, error);
++    if (items == NULL)
++    {
++        return NULL;
++    }
++    TrashEnumerator *enumerator = g_object_new (TYPE_TRASH_ENUMERATOR, "container", file, NULL);
++    enumerator->items = items;
++    return G_FILE_ENUMERATOR (enumerator);
++}
++
++/* One low-priority native enumeration at a time, only while the original
++ * model monitors its trash root. Polling is separate from the icon's cheap
++ * SHQueryRecycleBin state monitor. Failed snapshots never remove entries. */
++#define TYPE_TRASH_FILE_MONITOR (trash_file_monitor_get_type ())
++G_DECLARE_FINAL_TYPE (TrashFileMonitor, trash_file_monitor, TRASH, FILE_MONITOR, GFileMonitor)
++struct _TrashFileMonitor
++{
++    GFileMonitor parent;
++    GSource *timer;
++    GCancellable *cancellable;
++    GHashTable *ids;
++    gboolean pending;
++};
++G_DEFINE_TYPE (TrashFileMonitor, trash_file_monitor, G_TYPE_FILE_MONITOR)
++
++static void
++monitor_worker (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
++{
++    g_autoptr (GError) error = NULL;
++    GPtrArray *items = get_snapshot (TRUE, cancellable, &error);
++    if (items != NULL)
++    {
++        g_task_return_pointer (task, items, (GDestroyNotify) g_ptr_array_unref);
++    }
++    else
++    {
++        g_task_return_error (task, g_steal_pointer (&error));
++    }
++}
++
++static void
++monitor_done (GObject *object, GAsyncResult *result, gpointer data)
++{
++    TrashFileMonitor *self = TRASH_FILE_MONITOR (object);
++    self->pending = FALSE;
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GPtrArray) items = g_task_propagate_pointer (G_TASK (result), &error);
++    if (items == NULL || g_file_monitor_is_cancelled (G_FILE_MONITOR (self)))
++    {
++        return;
++    }
++    g_autoptr (GHashTable) ids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++    for (guint i = 0; i < items->len; i++)
++    {
++        NautilusWin32TrashItem *item = g_ptr_array_index (items, i);
++        g_hash_table_add (ids, g_strdup (item->id));
++        if (self->ids != NULL && !g_hash_table_contains (self->ids, item->id))
++        {
++            g_autoptr (GFile) child = new_file (item->id);
++            g_file_monitor_emit_event (G_FILE_MONITOR (self), child, NULL, G_FILE_MONITOR_EVENT_CREATED);
++        }
++    }
++    if (self->ids != NULL)
++    {
++        GHashTableIter iter;
++        gpointer key;
++        g_hash_table_iter_init (&iter, self->ids);
++        while (g_hash_table_iter_next (&iter, &key, NULL))
++        {
++            if (!g_hash_table_contains (ids, key))
++            {
++                g_autoptr (GFile) child = new_file (key);
++                g_file_monitor_emit_event (G_FILE_MONITOR (self), child, NULL, G_FILE_MONITOR_EVENT_DELETED);
++            }
++        }
++    }
++    g_clear_pointer (&self->ids, g_hash_table_unref);
++    self->ids = g_steal_pointer (&ids);
++}
++
++static gboolean
++monitor_tick (gpointer data)
++{
++    TrashFileMonitor *self = data;
++    if (!self->pending && !g_file_monitor_is_cancelled (G_FILE_MONITOR (self)))
++    {
++        self->pending = TRUE;
++        g_autoptr (GTask) task = g_task_new (self, self->cancellable, monitor_done, NULL);
++        g_task_set_priority (task, G_PRIORITY_LOW);
++        g_task_run_in_thread (task, monitor_worker);
++    }
++    return G_SOURCE_CONTINUE;
++}
++
++static gboolean
++monitor_cancel (GFileMonitor *base)
++{
++    TrashFileMonitor *self = TRASH_FILE_MONITOR (base);
++    if (self->timer != NULL)
++    {
++        g_source_destroy (self->timer);
++        g_clear_pointer (&self->timer, g_source_unref);
++    }
++    g_cancellable_cancel (self->cancellable);
++    return TRUE;
++}
++
++static void
++monitor_finalize (GObject *object)
++{
++    TrashFileMonitor *self = TRASH_FILE_MONITOR (object);
++    monitor_cancel (G_FILE_MONITOR (self));
++    g_clear_object (&self->cancellable);
++    g_clear_pointer (&self->ids, g_hash_table_unref);
++    G_OBJECT_CLASS (trash_file_monitor_parent_class)->finalize (object);
++}
++static void
++trash_file_monitor_class_init (TrashFileMonitorClass *klass)
++{
++    G_FILE_MONITOR_CLASS (klass)->cancel = monitor_cancel;
++    G_OBJECT_CLASS (klass)->finalize = monitor_finalize;
++}
++static void
++trash_file_monitor_init (TrashFileMonitor *self)
++{
++    self->cancellable = g_cancellable_new ();
++    self->timer = g_timeout_source_new_seconds (3);
++    g_source_set_priority (self->timer, G_PRIORITY_LOW);
++    g_source_set_callback (self->timer, monitor_tick, self, NULL);
++    g_source_attach (self->timer, g_main_context_get_thread_default ());
++    monitor_tick (self);
++}
++
++static GFileMonitor *
++file_monitor_dir (GFile *file, GFileMonitorFlags flags, GCancellable *cancellable, GError **error)
++{
++    if (TRASH_FILE (file)->id != NULL || g_cancellable_set_error_if_cancelled (cancellable, error))
++    {
++        if (TRASH_FILE (file)->id != NULL)
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Only the Recycle Bin root can be monitored");
++        }
++        return NULL;
++    }
++    return g_object_new (TYPE_TRASH_FILE_MONITOR, NULL);
++}
++
++static void
++file_iface_init (GFileIface *iface)
++{
++    iface->dup = file_dup;
++    iface->hash = file_hash;
++    iface->equal = file_equal;
++    iface->is_native = file_is_native;
++    iface->has_uri_scheme = file_has_scheme;
++    iface->get_uri_scheme = file_scheme;
++    iface->get_basename = file_basename;
++    iface->get_path = file_path;
++    iface->get_uri = file_uri;
++    iface->get_parse_name = file_uri;
++    iface->get_parent = file_parent;
++    iface->prefix_matches = file_prefix;
++    iface->get_relative_path = file_relative;
++    iface->resolve_relative_path = file_resolve;
++    iface->get_child_for_display_name = file_child_display;
++    iface->enumerate_children = file_enumerate;
++    iface->query_info = file_query;
++    iface->monitor_dir = file_monitor_dir;
++    iface->supports_thread_contexts = TRUE;
++    /* GFile's default async dispatch runs these synchronous primitives on
++     * workers. The other operations deliberately remain unsupported. */
++}
++#endif
+diff --git a/src/nautilus-win32-trash-gfile.h b/src/nautilus-win32-trash-gfile.h
+new file mode 100644
+index 0000000..3a43908
+--- /dev/null
++++ b/src/nautilus-win32-trash-gfile.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++#include <gio/gio.h>
++
++#ifdef G_OS_WIN32
++/* Register only in this application; no system GVfs/registry changes. */
++gboolean nautilus_win32_trash_register (void);
++/* Returns owned opaque identity only for a valid top-level bin item. */
++char *nautilus_win32_trash_file_dup_id (GFile *file);
++/* Forget the UI snapshot after a successful/attempted native operation. */
++void nautilus_win32_trash_invalidate (void);
++#endif
+diff --git a/src/nautilus-win32-trash.c b/src/nautilus-win32-trash.c
+index b3bd1ec..b6374c6 100644
+--- a/src/nautilus-win32-trash.c
++++ b/src/nautilus-win32-trash.c
+@@ -107,11 +107,28 @@ read_item (IShellItem *shell, GError **error)
+     if (SUCCEEDED (IShellItem_QueryInterface (shell, &IID_IShellItem2, (void **) &properties)))
+     {
+         g_autofree char *parent = string_property (properties, L"System.Recycle.DeletedFrom");
+-        if (parent != NULL && g_path_is_absolute (parent) && edit != NULL && *edit != '\0' &&
+-            !g_str_equal (edit, ".") && !g_str_equal (edit, "..") &&
+-            strpbrk (edit, "\\/:") == NULL)
++        g_autofree char *file_name = string_property (properties, L"System.FileName");
++        g_autofree char *relative = item_name (shell, SIGDN_PARENTRELATIVE);
++        g_autofree char *parsing_basename = g_path_get_basename (parsing);
++        /* System.FileName is the Shell's full file name including extension.
++         * Never accept the physical recycled storage name as an original. */
++        const char *name = file_name != NULL && *file_name &&
++                           g_ascii_strcasecmp (file_name, parsing_basename) != 0 ? file_name : edit;
++        if (parent != NULL && g_path_is_absolute (parent) && name != NULL && *name != '\0' &&
++            !g_str_equal (name, ".") && !g_str_equal (name, "..") &&
++            strpbrk (name, "\\/:") == NULL)
+         {
+-            item->original_path = g_build_filename (parent, edit, NULL);
++            item->original_path = g_build_filename (parent, name, NULL);
++        }
++        if (g_strcmp0 (g_getenv ("GITHUB_ACTIONS"), "true") == 0 &&
++            g_strcmp0 (g_getenv ("RUSTEXPLORER_TEST_RECYCLE"), "1") == 0 &&
++            ((parent != NULL && strstr (parent, "RustExplorerRecycleTest-") != NULL) ||
++             strstr (item->display_name, "Тест-данные") != NULL || strstr (item->display_name, "Папка") != NULL))
++        {
++            g_test_message ("Fixture Shell metadata: display=%s edit=%s relative=%s filename=%s parent=%s original=%s",
++                            item->display_name, edit ? edit : "(null)", relative ? relative : "(null)",
++                            file_name ? file_name : "(null)", parent ? parent : "(null)",
++                            item->original_path ? item->original_path : "(null)");
+         }
+         if (SUCCEEDED (PSGetPropertyKeyFromName (L"System.Recycle.DateDeleted", &key)) &&
+             SUCCEEDED (IShellItem2_GetFileTime (properties, &key, &deleted)))
+diff --git a/test/displayless/test-win32-recycle-bin.c b/test/displayless/test-win32-recycle-bin.c
+index ec48ce5..e016d5d 100644
+--- a/test/displayless/test-win32-recycle-bin.c
++++ b/test/displayless/test-win32-recycle-bin.c
+@@ -3,6 +3,7 @@
+ #include <gio/gio.h>
+ #include <string.h>
+ #include <src/nautilus-win32-trash.h>
++#include <src/nautilus-win32-trash-gfile.h>
+ 
+ /* The only destructive operation in this suite is moving our own newly
+  * created disposable fixture into the real Recycle Bin. No bin emptying,
+@@ -44,6 +45,9 @@ wait_for_recycled (GFile *a, GFile *b)
+         }
+         g_usleep (100 * 1000);
+     }
++    g_autoptr (GPtrArray) final = nautilus_win32_trash_list (NULL, NULL);
++    g_autofree char *expected = g_file_get_path (a);
++    g_test_message ("Expected original path %s; native snapshot count %u", expected, final ? final->len : 0);
+     g_error ("CI fixture not found by its exact original path in the real Recycle Bin");
+     return NULL;
+ }
+@@ -119,6 +123,35 @@ test_recycle_restore (void)
+     g_assert_cmpint (a_item->deleted_unix, >, 0);
+     g_assert_cmpint (b_item->deleted_unix, >, 0);
+     g_test_message ("Two same-name Unicode files enumerated with different opaque identities and exact original paths");
++    g_assert_true (nautilus_win32_trash_register ());
++    g_autoptr (GFile) virtual_root = g_file_new_for_uri ("trash:///");
++    g_autoptr (GFileEnumerator) enumeration = g_file_enumerate_children (virtual_root,
++        "standard::*,access::*,trash::*", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, &error);
++    g_assert_no_error (error);
++    g_assert_nonnull (enumeration);
++    guint found = 0;
++    GFileInfo *info = NULL;
++    while ((info = g_file_enumerator_next_file (enumeration, NULL, &error)) != NULL)
++    {
++        if (g_str_equal (g_file_info_get_name (info), a_item->id) ||
++            g_str_equal (g_file_info_get_name (info), b_item->id))
++        {
++            g_autoptr (GFile) child = g_file_enumerator_get_child (enumeration, info);
++            g_autofree char *id = nautilus_win32_trash_file_dup_id (child);
++            g_assert_cmpstr (id, ==, g_file_info_get_name (info));
++            g_assert_nonnull (g_file_info_get_attribute_byte_string (info, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH));
++            g_assert_nonnull (g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_TRASH_DELETION_DATE));
++            g_assert_false (g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE));
++            found++;
++        }
++        g_object_unref (info);
++    }
++    g_assert_no_error (error);
++    g_assert_cmpuint (found, ==, 2);
++    g_assert_true (g_file_enumerator_close (enumeration, NULL, &error));
++    g_assert_no_error (error);
++    g_test_message ("Original Nautilus trash URI enumerates both native entries with typed original metadata");
++
+ 
+     /* Conflict must leave the existing destination and selected bin entry
+      * untouched. The test removes only its own collision fixture afterwards. */
+@@ -162,6 +195,37 @@ test_recycle_restore (void)
+     }
+ }
+ 
++static void
++test_virtual_root (void)
++{
++    g_assert_true (nautilus_win32_trash_register ());
++    g_autoptr (GFile) root = g_file_new_for_uri ("trash:");
++    g_autoptr (GFile) canonical = g_file_new_for_uri ("trash:///");
++    g_assert_true (g_file_equal (root, canonical));
++    g_assert_false (g_file_is_native (root));
++    g_assert_null (g_file_get_path (root));
++    g_assert_null (g_file_get_parent (root));
++    g_autofree char *uri = g_file_get_uri (root);
++    g_assert_cmpstr (uri, ==, "trash:///");
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GFileInfo) info = g_file_query_info (root, "standard::*,access::*", 0, NULL, &error);
++    g_assert_no_error (error);
++    g_assert_cmpint (g_file_info_get_file_type (info), ==, G_FILE_TYPE_DIRECTORY);
++    g_assert_false (g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE));
++    g_autoptr (GFile) child = g_file_get_child (root, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
++    g_autoptr (GFile) parent = g_file_get_parent (child);
++    g_assert_true (g_file_equal (root, parent));
++    g_assert_true (g_file_has_prefix (child, root));
++    g_autofree char *id = nautilus_win32_trash_file_dup_id (child);
++    g_assert_cmpstr (id, ==, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
++    g_autoptr (GFile) invalid = g_file_get_child (root, "../example");
++    g_assert_null (nautilus_win32_trash_file_dup_id (invalid));
++    g_assert_false (g_file_is_native (invalid));
++    g_assert_null (g_file_get_path (invalid));
++    g_assert_false (g_file_delete (child, NULL, &error));
++    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
++}
++
+ static void
+ test_reject_invalid (void)
+ {
+@@ -180,6 +244,7 @@ main (int argc, char **argv)
+ {
+     g_test_init (&argc, &argv, NULL);
+     g_test_add_func ("/win32/recycle/invalid-cancelled", test_reject_invalid);
++    g_test_add_func ("/win32/recycle/virtual-root", test_virtual_root);
+     g_test_add_func ("/win32/recycle/restore-fixture", test_recycle_restore);
+     return g_test_run ();
+ }
+-- 
+2.56.1
+
