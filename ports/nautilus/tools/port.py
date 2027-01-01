@@ -29,6 +29,7 @@ PATCHES = (
     "0013-blueprint-utf8.patch",
     "0014-glib-unsigned-types.patch",
     "0015-portable-test-fixtures.patch",
+    "0016-portable-extension-search.patch",
 )
 EXPECTED_COMMIT = "e77b8eed669fa68aad6dc50d86e2f971fe591b67"
 EXPECTED_TREE = "1e3295f38644947223c54c4df55aed07494c8cc3"

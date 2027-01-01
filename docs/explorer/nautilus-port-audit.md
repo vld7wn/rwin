@@ -321,3 +321,11 @@ upstream Meson options; Windows configure ещё не делался.
 - Accept both platform directory separators via G_IS_DIR_SEPARATOR in fixture code.
 - No production randomness/security policy or actual application behavior changed.
 - Upstream Windows test execution still requires the complete native link.
+
+## CI run 53133493194 — full independent compiler diagnostics
+
+- Autoar builds and all original UI resources generate on Windows UCRT64.
+- Ninja reached 294/314 tasks; three compile failures: GNU memrchr in the main filename helper, Linux sys/random.h in test utilities, and BSD uint in the bookmark test. The last two are covered by 0015.
+- Patch 0016 replaces memrchr for the NUL-terminated string with equivalent ISO C strrchr, retaining initial dot/UTF-8/tar/whitespace semantics, and adds six test cases.
+- Link and runtime tests not yet verified.
+- https://github.com/vld7wn/rwin/actions/runs/53133493194
