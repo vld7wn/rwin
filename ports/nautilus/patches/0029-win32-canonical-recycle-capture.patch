@@ -1,0 +1,187 @@
+From c5a8d10718005acef8f93090e3ba6e35b62c5d8a Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 23:20:46 +0300
+Subject: [PATCH] Resolve callback identity against the actual Shell Recycle
+ Bin namespace
+
+---
+ src/nautilus-win32-trash.c                | 134 ++++++++++++++++------
+ test/displayless/test-win32-recycle-bin.c |   1 +
+ 2 files changed, 100 insertions(+), 35 deletions(-)
+
+diff --git a/src/nautilus-win32-trash.c b/src/nautilus-win32-trash.c
+index ea772a0..41021bd 100644
+--- a/src/nautilus-win32-trash.c
++++ b/src/nautilus-win32-trash.c
+@@ -122,6 +122,10 @@ read_item (IShellItem *shell, GError **error)
+             strpbrk (name, "\\/:") == NULL)
+         {
+             item->original_path = g_build_filename (parent, name, NULL);
++            /* SIGDN_NORMALDISPLAY on this virtual folder may include the
++             * entire path and hide the final extension. Nautilus shows the
++             * actual basename in its original icon/list views. */
++            g_set_str (&item->display_name, name);
+         }
+         if (g_test_initialized () &&
+             g_strcmp0 (g_getenv ("GITHUB_ACTIONS"), "true") == 0 &&
+@@ -590,6 +594,96 @@ static IFileOperationProgressSinkVtbl recycle_sink_vtable = {
+     sink_progress, sink_reset, sink_pause, sink_resume
+ };
+ 
++/* PostDeleteItem can return the filesystem representation of the recycled
++ * object, whose property store lacks the virtual folder's original-path
++ * metadata. Match that exact returned Shell identity against real enumerated
++ * items; only then read original metadata from the virtual representation.
++ * Never match by display name, original path or deletion time alone. */
++static char *
++capture_token_from_bin (IShellItem *returned, GFile *source, GError **error)
++{
++    g_autofree char *parsing = item_name (returned, SIGDN_DESKTOPABSOLUTEPARSING);
++    g_autofree char *physical = item_name (returned, SIGDN_FILESYSPATH);
++    if ((parsing == NULL || !*parsing) && (physical == NULL || !*physical))
++    {
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                             "Returned recycled object has no canonical Shell identity");
++        return NULL;
++    }
++    for (guint attempt = 0; attempt < 30; attempt++)
++    {
++        IEnumShellItems *enumerator = NULL;
++        HRESULT hr = open_bin (&enumerator);
++        if (FAILED (hr) || enumerator == NULL)
++        {
++            if (enumerator != NULL) IEnumShellItems_Release (enumerator);
++            g_usleep (100 * 1000);
++            continue;
++        }
++        g_autofree char *token = NULL;
++        gboolean complete = FALSE;
++        guint matches = 0;
++        for (;;)
++        {
++            IShellItem *candidate = NULL;
++            ULONG fetched = 0;
++            hr = IEnumShellItems_Next (enumerator, 1, &candidate, &fetched);
++            if (hr == S_FALSE && fetched == 0)
++            {
++                complete = TRUE;
++                break;
++            }
++            if (FAILED (hr) || fetched != 1 || candidate == NULL)
++            {
++                if (candidate != NULL) IShellItem_Release (candidate);
++                break;
++            }
++            g_autofree char *candidate_parsing = item_name (candidate, SIGDN_DESKTOPABSOLUTEPARSING);
++            g_autofree char *candidate_physical = item_name (candidate, SIGDN_FILESYSPATH);
++            /* These strings are queried from the Shell for identity only.
++             * Neither is used to open, read or modify physical bin storage. */
++            gboolean same = (parsing != NULL && *parsing &&
++                             g_strcmp0 (parsing, candidate_parsing) == 0) ||
++                            (physical != NULL && *physical &&
++                             g_strcmp0 (physical, candidate_physical) == 0) ||
++                            (physical != NULL && *physical &&
++                             g_strcmp0 (physical, candidate_parsing) == 0) ||
++                            (parsing != NULL && *parsing &&
++                             g_strcmp0 (parsing, candidate_physical) == 0);
++            if (same)
++            {
++                matches++;
++                g_autoptr (NautilusWin32TrashItem) item = read_item (candidate, NULL);
++                if (item != NULL && item->original_path != NULL && item->deleted_unix > 0)
++                {
++                    g_autoptr (GFile) original = g_file_new_for_path (item->original_path);
++                    if (g_file_equal (source, original))
++                    {
++                        g_free (token);
++                        token = g_strdup (item->id);
++                    }
++                }
++            }
++            IShellItem_Release (candidate);
++        }
++        IEnumShellItems_Release (enumerator);
++        if (complete && matches > 1)
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                                 "Returned recycled object matched multiple native Shell entries");
++            return NULL;
++        }
++        if (complete && matches == 1 && token != NULL)
++        {
++            return g_steal_pointer (&token);
++        }
++        g_usleep (100 * 1000);
++    }
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                         "Returned object could not be confirmed by its exact canonical Shell identity");
++    return NULL;
++}
++
+ char *
+ nautilus_win32_trash_recycle_capture (GFile *source, GCancellable *cancellable, GError **error)
+ {
+@@ -664,43 +758,13 @@ nautilus_win32_trash_recycle_capture (GFile *source, GCancellable *cancellable,
+                      FAILED (sink->delete_result) ? sink->delete_result : E_FAIL);
+         goto done;
+     }
++    if (g_file_query_exists (source, NULL))
+     {
+-        g_autoptr (NautilusWin32TrashItem) item = read_item (sink->recycled, error);
+-        if (item == NULL)
+-        {
+-            goto done;
+-        }
+-        g_autoptr (GFile) original = item->original_path != NULL ? g_file_new_for_path (item->original_path) : NULL;
+-        if (original == NULL || !g_file_equal (source, original) || item->deleted_unix <= 0 ||
+-            g_file_query_exists (source, NULL))
+-        {
+-            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
+-                                 "Windows recycled an object but its exact original identity could not be verified");
+-            goto done;
+-        }
+-        for (guint attempt = 0; attempt < 30 && token == NULL; attempt++)
+-        {
+-            g_autoptr (GPtrArray) items = nautilus_win32_trash_list (NULL, NULL);
+-            for (guint i = 0; items != NULL && i < items->len; i++)
+-            {
+-                NautilusWin32TrashItem *actual = g_ptr_array_index (items, i);
+-                if (g_str_equal (item->id, actual->id))
+-                {
+-                    token = g_strdup (item->id);
+-                    break;
+-                }
+-            }
+-            if (token == NULL)
+-            {
+-                g_usleep (100 * 1000);
+-            }
+-        }
+-        if (token == NULL)
+-        {
+-            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
+-                                 "Returned object could not be confirmed in the native Recycle Bin");
+-        }
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                             "Original path still exists after the native recycling operation");
++        goto done;
+     }
++    token = capture_token_from_bin (sink->recycled, source, error);
+ done:
+     if (operation != NULL) IFileOperation_Release (operation);
+     IFileOperationProgressSink_Release (&sink->iface);
+diff --git a/test/displayless/test-win32-recycle-bin.c b/test/displayless/test-win32-recycle-bin.c
+index 613f505..39c04ac 100644
+--- a/test/displayless/test-win32-recycle-bin.c
++++ b/test/displayless/test-win32-recycle-bin.c
+@@ -184,6 +184,7 @@ test_recycle_restore (void)
+             g_autoptr (GFile) child = g_file_enumerator_get_child (enumeration, info);
+             g_autofree char *id = nautilus_win32_trash_file_dup_id (child);
+             g_assert_cmpstr (id, ==, g_file_info_get_name (info));
++            g_assert_cmpstr (g_file_info_get_display_name (info), ==, "Тест-данные.β.txt.txt");
+             g_assert_nonnull (g_file_info_get_attribute_byte_string (info, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH));
+             g_assert_nonnull (g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_TRASH_DELETION_DATE));
+             g_assert_false (g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE));
+-- 
+2.56.1
+

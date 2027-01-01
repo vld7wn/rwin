@@ -162,10 +162,18 @@ Patch 0027 adds an experimental native IFileOperation progress sink to capture
 Windows' actual returned recycled item at the operation boundary and verify
 its opaque token in the actual Recycle Bin. Test: two generations from the
 same original path, restored by distinct identities with intact bytes.
-Not yet connected to the application or Undo/Redo; Windows CI pending.
+Not yet connected to the application or Undo/Redo. CI 53193021858 compiled
+but its capture test failed: Shell returned the actual item without verifiable
+original metadata in that representation.
 
 Patch 0028 adds a CI-only helper that seeds one real Unicode file and one
 folder in the Windows Recycle Bin, opens the original view, requires an actual
 window capture, then restores exactly those two objects and checks their bytes
 before cleaning the isolated fixtures. No system or user configuration changes.
 Pending Windows verification.
+
+Patch 0029 matches the exact Shell-returned identity against the actual
+virtual Recycle Bin before reading typed original metadata. It refuses zero
+or multiple matches and does not guess by original path/time. The original
+view now displays the full original basename, not a Shell path with hidden
+file extension. Pending Windows verification.

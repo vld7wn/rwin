@@ -466,3 +466,8 @@ upstream Meson options; Windows configure ещё не делался.
 ## Populated native trash GUI — patch 0028
 
 - CI-only helper creates exactly one unique profile folder, a Unicode-named file and nested directory, sends them to Windows Recycle Bin, confirms exact token metadata, then opens original Nautilus trash UI with the actual populated data. After capturing and closing the window, helper verifies tokens and restores only its own fixtures, validates bytes and cleans its own directory. Screenshot is mandatory for this smoke. Pending Windows verification.
+
+## Native capture diagnostic and fix — patch 0029
+
+- CI 53193021858 built successfully; 17/18 displayless suites passed. Recycle suite's original native listing/restore and monitor checks passed; new operation-boundary case failed. Callback HRESULT=0, aborted=0, post_count=1, delete_result=0x00270008, native_item=1; direct property lookup on returned representation lacked exact original identity. No user UI Undo was enabled.
+- Patch 0029 matches the precise callback object's canonical parsing/filesystem identity against native virtual Shell enumeration, requires one matching entry with typed exact original path and deletion date, rather than choosing an item by similar name/time. No physical recycle storage reads. Full original basename displayed instead of full path/hiding extensions; adds explicit display assertion. Pending Windows verification.
