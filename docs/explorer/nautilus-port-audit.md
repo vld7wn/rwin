@@ -456,3 +456,13 @@ upstream Meson options; Windows configure ещё не делался.
 
 - Patch 0027 uses IFileOperation with explicit recycle intent, native permanent-delete warning, and a per-item progress sink. PreDelete rejects callbacks without recycle intent or for a different object; PostDelete captures the actual item provided by the Shell. Verify its typed original path and token in a fresh native snapshot; no path/time guess or permanent-delete retry. Failure after the Shell begins may still have changed the filesystem, so this is not yet connected to UI.
 - Guarded native CI test creates two generations of an identical Unicode path, requires distinct captured identities, restores the second first, protects the occupied destination, then restores the first and verifies original contents. No user files. CI pending.
+
+## Verified native Recycle Bin milestone — CI 53192363803
+
+- Both Linux and Windows jobs passed. Full native test log retained and checked: distinct same-name double-extension Unicode paths, typed virtual URI metadata, collision refusal with intact bytes, restored file/directory contents and stale token rejection, creation/removal monitor events. Native fixture was not skipped.
+- Original Russian GTK Recycle Bin window title «Корзина», screenshot showed «Корзина пуста», responsive in 630 ms, working set 84,213,760 bytes, private 62,496,768 bytes, exit 0. No user system modification.
+- Verified development artifact 18423400357 SHA-256 035138b6faf59dc339fd2f6a17bfaa3ac302ee9d82e0963fe37ce431fee382a0, 751 internal checksums; preserved in Library. This is not a standalone or signed distribution.
+
+## Populated native trash GUI — patch 0028
+
+- CI-only helper creates exactly one unique profile folder, a Unicode-named file and nested directory, sends them to Windows Recycle Bin, confirms exact token metadata, then opens original Nautilus trash UI with the actual populated data. After capturing and closing the window, helper verifies tokens and restores only its own fixtures, validates bytes and cleans its own directory. Screenshot is mandatory for this smoke. Pending Windows verification.

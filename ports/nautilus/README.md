@@ -153,7 +153,9 @@ CI 53191719265: Windows native build and 18/18 displayless suites pass,
 10/10 repeated bookmarks, responsive normal directory window and normal exit.
 Patch 0026 refuses to infer hidden extensions from display/edit names, adds
 monitor event tests for the exact fixtures, and adds a separate GUI trash smoke.
-Patch 0026 verification is pending; file opening inside the bin, selected
+CI 53192363803 passed native tests, monitor changes, both GUI windows and
+launcher checks. The captured Russian trash window showed the actual empty bin.
+File opening inside the bin, selected
 permanent deletion, and exact undo are intentionally not yet enabled.
 
 Patch 0027 adds an experimental native IFileOperation progress sink to capture
@@ -161,3 +163,9 @@ Windows' actual returned recycled item at the operation boundary and verify
 its opaque token in the actual Recycle Bin. Test: two generations from the
 same original path, restored by distinct identities with intact bytes.
 Not yet connected to the application or Undo/Redo; Windows CI pending.
+
+Patch 0028 adds a CI-only helper that seeds one real Unicode file and one
+folder in the Windows Recycle Bin, opens the original view, requires an actual
+window capture, then restores exactly those two objects and checks their bytes
+before cleaning the isolated fixtures. No system or user configuration changes.
+Pending Windows verification.

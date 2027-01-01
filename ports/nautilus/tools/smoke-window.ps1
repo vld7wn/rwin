@@ -8,7 +8,8 @@ param(
     [string]$Runtime,
     [string]$Language,
     [switch]$IsolatedPath,
-    [switch]$Trash
+    [switch]$Trash,
+    [string]$RecycleTestHelper
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') {
@@ -50,7 +51,16 @@ $stderr = Join-Path $logsDir ($logPrefix + '-stderr.txt')
 $process = $null
 $stdoutTask = $null
 $stderrTask = $null
+$seeded = $false
+$manifest = Join-Path $logsDir 'trash-gui-fixture.ini'
 try {
+    if ($RecycleTestHelper) {
+        if (-not $Trash) { throw 'Recycle fixture helper requires -Trash.' }
+        $env:RUSTEXPLORER_TEST_RECYCLE = '1'
+        & $RecycleTestHelper '--seed-gui-fixture' $manifest
+        if ($LASTEXITCODE -ne 0) { throw 'Could not seed two native Recycle Bin fixtures.' }
+        $seeded = $true
+    }
     # Never open a user's real directory. No shell substitution or registry edits.
     # Own a real process handle and read redirected streams asynchronously.
     # Start-Process -PassThru can lose the exit-code handle after process exit.
@@ -144,6 +154,9 @@ public static class RustExplorerWindowCapture {
             }
         }
     } catch { Write-Host "Optional window capture unavailable: $($_.Exception.Message)" }
+    if ($RecycleTestHelper -and $result.screenshot -ne 'captured') {
+        throw 'A populated Recycle Bin GUI screenshot must be captured.'
+    }
     # Close only this exact process, never other running programs.
     if (-not $process.CloseMainWindow()) { throw 'Closing native window failed.' }
     if (-not $process.WaitForExit(15000)) { throw 'RustExplorer did not exit after closing its window.' }
@@ -164,4 +177,9 @@ public static class RustExplorerWindowCapture {
     }
     if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr | Write-Host }
     Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue
+    if ($seeded) {
+        & $RecycleTestHelper '--restore-gui-fixture' $manifest
+        if ($LASTEXITCODE -ne 0) { throw 'Could not restore the exact disposable GUI fixtures.' }
+        Remove-Item -LiteralPath $manifest -Force
+    }
 }

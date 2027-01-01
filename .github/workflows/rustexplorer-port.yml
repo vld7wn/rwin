@@ -144,7 +144,8 @@ jobs:
           powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/smoke-window.ps1)" \
             -Preview "$(cygpath -w _rustexplorer-linked-preview)" \
             -Logs "$(cygpath -w _rustexplorer-logs)" \
-            -Runtime "$(cygpath -w /ucrt64)" -Language ru -Trash
+            -Runtime "$(cygpath -w /ucrt64)" -Language ru -Trash \
+            -RecycleTestHelper "$(cygpath -w _rustexplorer-build/test/displayless/test-win32-recycle-bin.exe)"
       - name: Inventory the native Windows DLL closure and installed package versions
         if: always() && hashFiles('_rustexplorer-linked-preview/bin/RustExplorer.exe') != ''
         shell: msys2 {0}

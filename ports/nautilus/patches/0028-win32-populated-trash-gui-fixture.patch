@@ -1,0 +1,136 @@
+From f92095d47e2e5030aaef3be39aa7ca0dda645a20 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 23:15:37 +0300
+Subject: [PATCH] Seed and restore real disposable Recycle Bin GUI fixtures
+
+---
+ src/nautilus-win32-trash.c                |  3 +-
+ test/displayless/test-win32-recycle-bin.c | 95 +++++++++++++++++++++++
+ 2 files changed, 97 insertions(+), 1 deletion(-)
+
+diff --git a/src/nautilus-win32-trash.c b/src/nautilus-win32-trash.c
+index 51c77de..ea772a0 100644
+--- a/src/nautilus-win32-trash.c
++++ b/src/nautilus-win32-trash.c
+@@ -123,7 +123,8 @@ read_item (IShellItem *shell, GError **error)
+         {
+             item->original_path = g_build_filename (parent, name, NULL);
+         }
+-        if (g_strcmp0 (g_getenv ("GITHUB_ACTIONS"), "true") == 0 &&
++        if (g_test_initialized () &&
++            g_strcmp0 (g_getenv ("GITHUB_ACTIONS"), "true") == 0 &&
+             g_strcmp0 (g_getenv ("RUSTEXPLORER_TEST_RECYCLE"), "1") == 0 &&
+             ((parent != NULL && strstr (parent, "RustExplorerRecycleTest-") != NULL) ||
+              strstr (item->display_name, "Тест-данные") != NULL || strstr (item->display_name, "Папка") != NULL))
+diff --git a/test/displayless/test-win32-recycle-bin.c b/test/displayless/test-win32-recycle-bin.c
+index 089088e..613f505 100644
+--- a/test/displayless/test-win32-recycle-bin.c
++++ b/test/displayless/test-win32-recycle-bin.c
+@@ -354,9 +354,104 @@ test_reject_invalid (void)
+     g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+ }
+ 
++/* Used only by the disposable CI GUI smoke. The manifest contains the two
++ * real native identities, not arbitrary paths to delete. Cleanup validates
++ * the generated direct child of the CI profile and its fixed fixture names. */
++#define GUI_PREFIX "RustExplorerRecycleTest-gui-"
++#define GUI_FILE "Проверка-корзины.txt"
++#define GUI_FOLDER "Папка-проверки"
++#define GUI_PAYLOAD "RustExplorer native trash GUI fixture"
++
++static int
++gui_fixture (const char *verb, const char *manifest_path)
++{
++    if (g_strcmp0 (g_getenv ("GITHUB_ACTIONS"), "true") != 0 ||
++        g_strcmp0 (g_getenv ("RUSTEXPLORER_TEST_RECYCLE"), "1") != 0)
++    {
++        g_printerr ("GUI fixture is restricted to explicit disposable Windows CI\n");
++        return 2;
++    }
++    gboolean seed = g_str_equal (verb, "--seed-gui-fixture");
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GKeyFile) manifest = g_key_file_new ();
++    g_autoptr (GFile) home = g_file_new_for_path (g_get_home_dir ());
++    g_autofree char *root_name = NULL;
++    if (seed)
++    {
++        g_autofree char *uuid = g_uuid_string_random ();
++        root_name = g_strconcat (GUI_PREFIX, uuid, NULL);
++    }
++    else
++    {
++        g_assert_true (g_key_file_load_from_file (manifest, manifest_path, G_KEY_FILE_NONE, &error));
++        g_assert_no_error (error);
++        root_name = g_key_file_get_string (manifest, "fixture", "root", &error);
++        g_assert_no_error (error);
++        g_assert_nonnull (root_name);
++        g_assert_true (g_str_has_prefix (root_name, GUI_PREFIX));
++        g_assert_true (g_uuid_string_is_valid (root_name + strlen (GUI_PREFIX)));
++    }
++    g_autoptr (GFile) root = g_file_get_child (home, root_name);
++    g_autoptr (GFile) root_parent = g_file_get_parent (root);
++    g_assert_true (g_file_equal (root_parent, home));
++    g_autoptr (GFile) file = g_file_get_child (root, GUI_FILE);
++    g_autoptr (GFile) folder = g_file_get_child (root, GUI_FOLDER);
++    g_autoptr (GFile) nested = g_file_get_child (folder, "nested.txt");
++    if (seed)
++    {
++        g_assert_true (g_file_make_directory (root, NULL, &error));
++        g_assert_no_error (error);
++        g_assert_true (g_file_make_directory (folder, NULL, &error));
++        g_assert_no_error (error);
++        write_fixture (file, GUI_PAYLOAD);
++        write_fixture (nested, GUI_PAYLOAD);
++        trash_fixture (file);
++        trash_fixture (folder);
++        g_autoptr (GPtrArray) items = wait_for_recycled (file, folder);
++        g_key_file_set_string (manifest, "fixture", "root", root_name);
++        g_key_file_set_string (manifest, "fixture", "file", find_fixture (items, file)->id);
++        g_key_file_set_string (manifest, "fixture", "folder", find_fixture (items, folder)->id);
++        g_assert_true (g_key_file_save_to_file (manifest, manifest_path, &error));
++        g_assert_no_error (error);
++        g_print ("Two actual Recycle Bin GUI fixtures seeded by exact identity.\n");
++        return 0;
++    }
++    g_autofree char *file_id = g_key_file_get_string (manifest, "fixture", "file", &error);
++    g_assert_no_error (error);
++    g_autofree char *folder_id = g_key_file_get_string (manifest, "fixture", "folder", &error);
++    g_assert_no_error (error);
++    g_autoptr (GPtrArray) items = nautilus_win32_trash_list (NULL, &error);
++    g_assert_no_error (error);
++    NautilusWin32TrashItem *actual_file = find_fixture (items, file);
++    NautilusWin32TrashItem *actual_folder = find_fixture (items, folder);
++    g_assert_nonnull (actual_file);
++    g_assert_nonnull (actual_folder);
++    g_assert_cmpstr (file_id, ==, actual_file->id);
++    g_assert_cmpstr (folder_id, ==, actual_folder->id);
++    g_assert_true (nautilus_win32_trash_restore (file_id, NULL, &error));
++    g_assert_no_error (error);
++    g_assert_true (nautilus_win32_trash_restore (folder_id, NULL, &error));
++    g_assert_no_error (error);
++    check_fixture (file, GUI_PAYLOAD);
++    check_fixture (nested, GUI_PAYLOAD);
++    GFile *cleanup[] = { file, nested, folder, root };
++    for (guint i = 0; i < G_N_ELEMENTS (cleanup); i++)
++    {
++        g_assert_true (g_file_delete (cleanup[i], NULL, &error));
++        g_assert_no_error (error);
++    }
++    g_print ("Two actual GUI fixtures restored, checked byte-for-byte, and cleaned.\n");
++    return 0;
++}
++
+ int
+ main (int argc, char **argv)
+ {
++    if (argc == 3 && (g_str_equal (argv[1], "--seed-gui-fixture") ||
++                      g_str_equal (argv[1], "--restore-gui-fixture")))
++    {
++        return gui_fixture (argv[1], argv[2]);
++    }
+     g_test_init (&argc, &argv, NULL);
+     g_test_add_func ("/win32/recycle/invalid-cancelled", test_reject_invalid);
+     g_test_add_func ("/win32/recycle/virtual-root", test_virtual_root);
+-- 
+2.56.1
+
