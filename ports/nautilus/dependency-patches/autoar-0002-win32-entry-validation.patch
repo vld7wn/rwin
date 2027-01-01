@@ -1,8 +1,20 @@
 diff --git a/gnome-autoar/autoar-extractor.c b/gnome-autoar/autoar-extractor.c
-index de564d1..c565a4a 100644
+index de564d1..a3698f3 100644
 --- a/gnome-autoar/autoar-extractor.c
 +++ b/gnome-autoar/autoar-extractor.c
-@@ -876,6 +876,73 @@ autoar_extractor_get_common_prefix (GList *files,
+@@ -39,6 +39,11 @@
+ #include <sys/types.h>
+ #include <unistd.h>
+ 
++#ifdef G_OS_WIN32
++# include <windows.h>
++# include "autoar-win32-entry.h"
++#endif
++
+ #if defined HAVE_MKFIFO || defined HAVE_MKNOD
+ # include <fcntl.h>
+ #endif
+@@ -876,6 +881,73 @@ autoar_extractor_get_common_prefix (GList *files,
    return prefix;
  }
  
@@ -76,7 +88,7 @@ index de564d1..c565a4a 100644
  static GFile*
  autoar_extractor_do_sanitize_pathname (AutoarExtractor *self,
                                         const char      *pathname_bytes)
-@@ -1032,6 +1099,7 @@ autoar_extractor_do_write_entry (AutoarExtractor      *self,
+@@ -1032,6 +1104,7 @@ autoar_extractor_do_write_entry (AutoarExtractor      *self,
                                        archive_entry_mtime_nsec (entry) / 1000);
    }
  
@@ -84,7 +96,7 @@ index de564d1..c565a4a 100644
    /* user */
    {
      guint32 uid;
-@@ -1095,6 +1163,7 @@ autoar_extractor_do_write_entry (AutoarExtractor      *self,
+@@ -1095,6 +1168,7 @@ autoar_extractor_do_write_entry (AutoarExtractor      *self,
    g_file_info_set_attribute_uint32 (info,
                                      G_FILE_ATTRIBUTE_UNIX_MODE,
                                      archive_entry_perm (entry));
@@ -92,7 +104,7 @@ index de564d1..c565a4a 100644
  
  #ifdef HAVE_LINK
    if (hardlink != NULL) {
-@@ -1700,15 +1769,21 @@ autoar_extractor_step_scan_toplevel (AutoarExtractor *self)
+@@ -1700,15 +1774,21 @@ autoar_extractor_step_scan_toplevel (AutoarExtractor *self)
      }
  
      pathname = archive_entry_pathname (entry);
@@ -116,7 +128,7 @@ index de564d1..c565a4a 100644
  
      g_debug ("autoar_extractor_step_scan_toplevel: %d: pathname = %s%s%s%s%s%s%s",
               self->total_files, pathname,
-@@ -1902,8 +1977,14 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
+@@ -1902,8 +1982,14 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
      /* The raw format usually doesn't propagate file name and the generic "data"
       * string is returned instead. Let's use source basename in that case.
       */
@@ -132,7 +144,7 @@ index de564d1..c565a4a 100644
  
      extracted_filename =
        autoar_extractor_do_sanitize_pathname (self, pathname);
-@@ -1913,6 +1994,13 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
+@@ -1913,6 +1999,13 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
          autoar_extractor_do_sanitize_pathname (self, hardlink);
      }
  
@@ -146,7 +158,7 @@ index de564d1..c565a4a 100644
      /* Attempt to solve any name conflict before doing any operations */
      file_conflict = autoar_extractor_check_file_conflict (self,
                                                            extracted_filename,
-@@ -1946,6 +2034,12 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
+@@ -1946,6 +2039,12 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
            /* It is expected that this will fail for non-empty directories to
             * prevent data loss.
             */
@@ -159,7 +171,7 @@ index de564d1..c565a4a 100644
            g_file_delete (extracted_filename, self->cancellable, &self->error);
            if (self->error != NULL) {
              archive_read_free (a);
-@@ -1984,6 +2078,12 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
+@@ -1984,6 +2083,12 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
        continue;
      }
  

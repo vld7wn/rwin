@@ -297,3 +297,11 @@ upstream Meson options; Windows configure ещё не делался.
   33 Blueprint files remain intact, preserving the original GUI and locale.
   Full native link/startup still pending.
 - https://github.com/vld7wn/rwin/actions/runs/53126479375
+
+## CI run 53126923219 — Autoar hardened validation
+
+- All 46 archive path cases passed under Windows UCRT64.
+- Actual extractor compilation found missing direct include of the validated
+  header in autoar-extractor.c. Added explicit Win32-only windows.h and
+  autoar-win32-entry.h includes to dependency patch 0002. Rebuild pending.
+- https://github.com/vld7wn/rwin/actions/runs/53126923219
