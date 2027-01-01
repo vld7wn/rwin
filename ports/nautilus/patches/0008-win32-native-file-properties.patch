@@ -1,0 +1,657 @@
+diff --git a/po/ru.po b/po/ru.po
+index 8ed3851..0f68a1a 100644
+--- a/po/ru.po
++++ b/po/ru.po
+@@ -7144,3 +7144,9 @@ msgstr "Имена в Windows не могут заканчиваться про
+ #: src/nautilus-files-view.c
+ msgid "This feature is not available on Windows yet"
+ msgstr "Эта функция пока недоступна в Windows"
++
++msgid "_Windows properties"
++msgstr "_Свойства Windows"
++
++msgid "Could not open Windows properties"
++msgstr "Не удалось открыть свойства Windows"
+diff --git a/src/nautilus-file-operations.c b/src/nautilus-file-operations.c
+index 6c405a7..ba6a967 100644
+--- a/src/nautilus-file-operations.c
++++ b/src/nautilus-file-operations.c
+@@ -6433,6 +6433,13 @@ nautilus_file_set_permissions_recursive (const char         *directory_path,
+                                          NautilusOpCallback  callback,
+                                          gpointer            callback_data)
+ {
++#ifdef G_OS_WIN32
++    /* Never report a successful recursive POSIX chmod on Windows. */
++    if (callback != NULL)
++    {
++        callback (FALSE, callback_data);
++    }
++#else
+     g_autoptr (GFile) directory = g_file_new_for_uri (directory_path);
+ 
+     SetPermissionsJob *job;
+@@ -6461,6 +6468,7 @@ nautilus_file_set_permissions_recursive (const char         *directory_path,
+                                           FALSE, job->common.cancellable,
+                                           (IterationFileCallback) set_permissions_file,
+                                           set_permissions_task_done, job);
++#endif
+ }
+ 
+ static GList *
+diff --git a/src/nautilus-file-private.h b/src/nautilus-file-private.h
+index eb0e9a3..50d2e88 100644
+--- a/src/nautilus-file-private.h
++++ b/src/nautilus-file-private.h
+@@ -57,9 +57,9 @@ struct NautilusFilePrivate
+ 	
+ 	guint32 permissions;
+ 	gboolean has_uid;
+-	uid_t uid;
++	guint32 uid;
+ 	gboolean has_gid;
+-	gid_t gid;
++	guint32 gid;
+ 
+ 	GRefString *owner;
+ 	GRefString *owner_real;
+diff --git a/src/nautilus-file.c b/src/nautilus-file.c
+index 171109e..21c1c89 100644
+--- a/src/nautilus-file.c
++++ b/src/nautilus-file.c
+@@ -32,11 +32,13 @@
+ #include <glib/gi18n.h>
+ #include <glib/gstdio.h>
+ #include <gnome-autoar/gnome-autoar.h>
++#ifndef G_OS_WIN32
+ #include <grp.h>
++#include <pwd.h>
++#endif
+ #include <gtk/gtk.h>
+ #include <sys/types.h>
+ #include <limits.h>
+-#include <pwd.h>
+ #include <stdlib.h>
+ #include <sys/stat.h>
+ #include <sys/time.h>
+@@ -2422,9 +2424,9 @@ update_info_internal (NautilusFile *file,
+     gboolean can_start, can_start_degraded, can_stop, can_poll_for_media, is_media_check_automatic;
+     GDriveStartStopType start_stop_type;
+     gboolean has_uid = FALSE;
+-    uid_t uid = 0;
++    guint32 uid = 0;
+     gboolean has_gid = FALSE;
+-    gid_t gid = 0;
++    guint32 gid = 0;
+     goffset size;
+     int sort_order;
+     time_t atime, mtime, btime;
+@@ -2525,8 +2527,14 @@ update_info_internal (NautilusFile *file,
+     }
+     file->details->is_mountpoint = is_mountpoint;
+ 
++#ifdef G_OS_WIN32
++    /* POSIX mode bits do not describe the effective Windows ACL. */
++    has_permissions = FALSE;
++    permissions = 0;
++#else
+     has_permissions = g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_UNIX_MODE);
+     permissions = g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_MODE);
++#endif
+     if (file->details->has_permissions != has_permissions ||
+         file->details->permissions != permissions)
+     {
+@@ -2667,6 +2675,7 @@ update_info_internal (NautilusFile *file,
+     free_group = FALSE;
+     group = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_OWNER_GROUP);
+ 
++#ifndef G_OS_WIN32
+     if (g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_UNIX_UID))
+     {
+         uid = g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_UID);
+@@ -2687,6 +2696,7 @@ update_info_internal (NautilusFile *file,
+             group = g_strdup_printf ("%d", gid);
+         }
+     }
++#endif
+     if (file->details->has_uid != has_uid ||
+         (file->details->has_uid && file->details->uid != uid) ||
+         file->details->has_gid != has_gid ||
+@@ -2703,21 +2713,21 @@ update_info_internal (NautilusFile *file,
+     {
+         changed = TRUE;
+         g_clear_pointer (&file->details->owner, g_ref_string_release);
+-        file->details->owner = g_ref_string_new_intern (owner);
++        file->details->owner = owner != NULL ? g_ref_string_new_intern (owner) : NULL;
+     }
+ 
+     if (g_strcmp0 (file->details->owner_real, owner_real) != 0)
+     {
+         changed = TRUE;
+         g_clear_pointer (&file->details->owner_real, g_ref_string_release);
+-        file->details->owner_real = g_ref_string_new_intern (owner_real);
++        file->details->owner_real = owner_real != NULL ? g_ref_string_new_intern (owner_real) : NULL;
+     }
+ 
+     if (g_strcmp0 (file->details->group, group) != 0)
+     {
+         changed = TRUE;
+         g_clear_pointer (&file->details->group, g_ref_string_release);
+-        file->details->group = g_ref_string_new_intern (group);
++        file->details->group = group != NULL ? g_ref_string_new_intern (group) : NULL;
+     }
+ 
+     if (free_owner)
+@@ -5264,6 +5274,9 @@ nautilus_file_can_get_permissions (NautilusFile *file)
+ gboolean
+ nautilus_file_can_set_permissions (NautilusFile *file)
+ {
++#ifdef G_OS_WIN32
++    return FALSE;
++#else
+     g_autoptr (GFile) location = nautilus_file_get_location (file);
+ 
+     if (file->details->has_uid &&
+@@ -5288,6 +5301,7 @@ nautilus_file_can_set_permissions (NautilusFile *file)
+     /* pretend to have full chmod rights when no info is available, relevant when
+      * the FS can't provide ownership info, for instance for FTP */
+     return TRUE;
++#endif
+ }
+ 
+ guint
+@@ -5421,6 +5435,7 @@ nautilus_file_get_selinux_context (NautilusFile *file)
+     return translated;
+ }
+ 
++#ifndef G_OS_WIN32
+ static char *
+ get_real_name (const char *name,
+                const char *gecos)
+@@ -5561,6 +5576,8 @@ get_id_from_digit_string (const char *digit_string,
+     return TRUE;
+ }
+ 
++#endif
++
+ /**
+  * nautilus_file_can_get_owner:
+  *
+@@ -5574,8 +5591,12 @@ get_id_from_digit_string (const char *digit_string,
+ gboolean
+ nautilus_file_can_get_owner (NautilusFile *file)
+ {
++#ifdef G_OS_WIN32
++    return file->details->owner != NULL || file->details->owner_real != NULL;
++#else
+     /* Before we have info on a file, the owner is unknown. */
+     return file->details->has_uid;
++#endif
+ }
+ 
+ /**
+@@ -5587,7 +5608,7 @@ nautilus_file_can_get_owner (NautilusFile *file)
+  *
+  * Return value: (transfer none): the user id.
+  */
+-uid_t
++guint32
+ nautilus_file_get_uid (NautilusFile *file)
+ {
+     return file->details->uid;
+@@ -5625,6 +5646,9 @@ nautilus_file_get_owner_name (NautilusFile *file)
+ gboolean
+ nautilus_file_can_set_owner (NautilusFile *file)
+ {
++#ifdef G_OS_WIN32
++    return FALSE;
++#else
+     /* Not allowed to set the owner if we can't
+      * even read it. This can happen on non-UNIX file
+      * systems.
+@@ -5636,6 +5660,7 @@ nautilus_file_can_set_owner (NautilusFile *file)
+ 
+     /* Owner can be changed by administrators, thanks to PolKit integration. */
+     return nautilus_file_is_in_admin (file);
++#endif
+ }
+ 
+ /**
+@@ -5658,6 +5683,15 @@ nautilus_file_set_owner (NautilusFile                  *file,
+                          NautilusFileOperationCallback  callback,
+                          gpointer                       callback_data)
+ {
++#ifdef G_OS_WIN32
++    g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                                                _("Not allowed to set owner"));
++    nautilus_file_changed (file);
++    if (callback != NULL)
++    {
++        callback (file, NULL, error, callback_data);
++    }
++#else
+     GError *error;
+     GFileInfo *info;
+     uid_t new_id;
+@@ -5727,6 +5761,7 @@ nautilus_file_set_owner (NautilusFile                  *file,
+     g_file_info_set_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_UID, new_id);
+     nautilus_file_set_attributes (file, info, callback, callback_data);
+     g_object_unref (info);
++#endif
+ }
+ 
+ /**
+@@ -5740,6 +5775,9 @@ nautilus_file_set_owner (NautilusFile                  *file,
+ GList *
+ nautilus_get_user_names (void)
+ {
++#ifdef G_OS_WIN32
++    return NULL;
++#else
+     GList *list;
+     char *real_name, *name;
+     struct passwd *user;
+@@ -5766,6 +5804,7 @@ nautilus_get_user_names (void)
+     endpwent ();
+ 
+     return g_list_sort (list, (GCompareFunc) g_utf8_collate);
++#endif
+ }
+ 
+ /**
+@@ -5781,8 +5820,12 @@ nautilus_get_user_names (void)
+ gboolean
+ nautilus_file_can_get_group (NautilusFile *file)
+ {
++#ifdef G_OS_WIN32
++    return file->details->group != NULL;
++#else
+     /* Before we have info on a file, the group is unknown. */
+     return file->details->has_gid;
++#endif
+ }
+ 
+ /**
+@@ -5794,7 +5837,7 @@ nautilus_file_can_get_group (NautilusFile *file)
+  *
+  * Return value: (transfer none): the group id.
+  */
+-gid_t
++guint32
+ nautilus_file_get_gid (NautilusFile *file)
+ {
+     return file->details->gid;
+@@ -5831,6 +5874,9 @@ nautilus_file_get_group_name (NautilusFile *file)
+ gboolean
+ nautilus_file_can_set_group (NautilusFile *file)
+ {
++#ifdef G_OS_WIN32
++    return FALSE;
++#else
+     /* Not allowed to set the permissions if we can't
+      * even read them. This can happen on non-UNIX file
+      * systems.
+@@ -5854,8 +5900,10 @@ nautilus_file_can_set_group (NautilusFile *file)
+ 
+     /* Nobody else is allowed. */
+     return FALSE;
++#endif
+ }
+ 
++#ifndef G_OS_WIN32
+ /* Get a list of group names, filtered to only the ones
+  * that contain the given username. If the username is
+  * NULL, returns a list of all group names.
+@@ -5886,6 +5934,8 @@ nautilus_get_group_names_for_user (void)
+     return g_list_sort (list, (GCompareFunc) g_utf8_collate);
+ }
+ 
++#endif
++
+ /**
+  * nautilus_get_group_names:
+  *
+@@ -5894,6 +5944,9 @@ nautilus_get_group_names_for_user (void)
+ GList *
+ nautilus_get_all_group_names (void)
+ {
++#ifdef G_OS_WIN32
++    return NULL;
++#else
+     GList *list;
+     struct group *group;
+ 
+@@ -5909,6 +5962,7 @@ nautilus_get_all_group_names (void)
+     endgrent ();
+ 
+     return g_list_sort (list, (GCompareFunc) g_utf8_collate);
++#endif
+ }
+ 
+ /**
+@@ -5922,6 +5976,9 @@ nautilus_get_all_group_names (void)
+ GList *
+ nautilus_file_get_settable_group_names (NautilusFile *file)
+ {
++#ifdef G_OS_WIN32
++    return NULL;
++#else
+     GList *result = NULL;
+ 
+     if (!nautilus_file_can_set_group (file))
+@@ -5945,6 +6002,7 @@ nautilus_file_get_settable_group_names (NautilusFile *file)
+     }
+ 
+     return result;
++#endif
+ }
+ 
+ /**
+@@ -5967,6 +6025,15 @@ nautilus_file_set_group (NautilusFile                  *file,
+                          NautilusFileOperationCallback  callback,
+                          gpointer                       callback_data)
+ {
++#ifdef G_OS_WIN32
++    g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                                                _("Not allowed to set group"));
++    nautilus_file_changed (file);
++    if (callback != NULL)
++    {
++        callback (file, NULL, error, callback_data);
++    }
++#else
+     GError *error;
+     GFileInfo *info;
+     uid_t new_id;
+@@ -6028,6 +6095,7 @@ nautilus_file_set_group (NautilusFile                  *file,
+     g_file_info_set_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_GID, new_id);
+     nautilus_file_set_attributes (file, info, callback, callback_data);
+     g_object_unref (info);
++#endif
+ }
+ 
+ /**
+@@ -6070,6 +6138,9 @@ nautilus_file_get_octal_permissions_as_string (NautilusFile *file)
+ static char *
+ nautilus_file_get_permissions_as_string (NautilusFile *file)
+ {
++#ifdef G_OS_WIN32
++    return NULL;
++#else
+     guint32 permissions;
+     gboolean is_directory;
+     gboolean is_link;
+@@ -6108,6 +6179,7 @@ nautilus_file_get_permissions_as_string (NautilusFile *file)
+                             permissions & S_IXOTH
+                             ? (sticky ? 't' : 'x')
+                             : (sticky ? 'T' : '-'));
++#endif
+ }
+ 
+ /**
+@@ -6135,13 +6207,16 @@ nautilus_file_get_owner_as_string (NautilusFile *file,
+         return NULL;
+     }
+ 
++#ifndef G_OS_WIN32
+     if (include_real_name &&
+         file->details->has_uid && file->details->uid == getuid ())
+     {
+         /* Translators: This is a username followed by "(You)" to indicate the file is owned by the current user */
+         user_name = g_strdup_printf (_("%s (You)"), file->details->owner);
+     }
+-    else if (file->details->owner_real == NULL || *file->details->owner_real == '\0')
++    else
++#endif
++    if (file->details->owner_real == NULL || *file->details->owner_real == '\0')
+     {
+         user_name = g_strdup (file->details->owner);
+     }
+diff --git a/src/nautilus-file.h b/src/nautilus-file.h
+index d409432..c94b3c7 100644
+--- a/src/nautilus-file.h
++++ b/src/nautilus-file.h
+@@ -229,9 +229,9 @@ gboolean                nautilus_file_can_get_owner                     (Nautilu
+ gboolean                nautilus_file_can_set_owner                     (NautilusFile                   *file);
+ gboolean                nautilus_file_can_get_group                     (NautilusFile                   *file);
+ gboolean                nautilus_file_can_set_group                     (NautilusFile                   *file);
+-uid_t                   nautilus_file_get_uid                           (NautilusFile                   *file);
++guint32                   nautilus_file_get_uid                           (NautilusFile                   *file);
+ char *                  nautilus_file_get_owner_name                    (NautilusFile                   *file);
+-gid_t                   nautilus_file_get_gid                           (NautilusFile                   *file);
++guint32                   nautilus_file_get_gid                           (NautilusFile                   *file);
+ const char *            nautilus_file_get_group_name                    (NautilusFile                   *file);
+ GList *                 nautilus_get_user_names                         (void);
+ GList *                 nautilus_get_all_group_names                    (void);
+diff --git a/src/nautilus-platform.c b/src/nautilus-platform.c
+index a513cf9..c890b15 100644
+--- a/src/nautilus-platform.c
++++ b/src/nautilus-platform.c
+@@ -88,6 +88,29 @@ nautilus_platform_get_logical_drive_mask (void)
+     return (guint32) GetLogicalDrives () & 0x03ffffffu;
+ }
+ 
++gboolean
++nautilus_platform_show_file_properties (GFile *file)
++{
++    g_return_val_if_fail (G_IS_FILE (file), FALSE);
++
++    g_autofree char *path = g_file_get_path (file);
++    if (path == NULL)
++    {
++        return FALSE;
++    }
++
++    g_autofree gunichar2 *wide = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
++    if (wide == NULL)
++    {
++        return FALSE;
++    }
++
++    /* Use the system property sheet with its default page. The caller can
++     * select Security when the filesystem offers it; don't guess a localized
++     * page name or attempt to synthesize an ACL from Unix mode bits. */
++    return SHObjectProperties (NULL, SHOP_FILEPATH, (PCWSTR) wide, NULL);
++}
++
+ #else
+ 
+ const char *
+diff --git a/src/nautilus-platform.h b/src/nautilus-platform.h
+index f5e7bfd..106bf31 100644
+--- a/src/nautilus-platform.h
++++ b/src/nautilus-platform.h
+@@ -5,6 +5,7 @@
+ #pragma once
+ 
+ #include <glib.h>
++#include <gio/gio.h>
+ 
+ /* Borrowed UTF-8 path, or NULL. Native Windows known folders are snapshotted
+  * once per process; no directories are created and no fallback paths guessed. */
+@@ -14,4 +15,7 @@ const char *nautilus_platform_get_user_special_dir (GUserDirectory directory);
+ /* Mask of assigned logical drive letters (bits A..Z). Zero means the native
+  * query failed; callers should keep their last valid discovery state. */
+ guint32 nautilus_platform_get_logical_drive_mask (void);
++
++/* Invoke the Windows property sheet; Windows itself handles security. */
++gboolean nautilus_platform_show_file_properties (GFile *file);
+ #endif
+diff --git a/src/nautilus-properties.c b/src/nautilus-properties.c
+index dd49b98..0d34d0f 100644
+--- a/src/nautilus-properties.c
++++ b/src/nautilus-properties.c
+@@ -45,6 +45,7 @@
+ #include "nautilus-metadata.h"
+ #include "nautilus-mime-actions.h"
+ #include "nautilus-module.h"
++#include "nautilus-platform.h"
+ #include "nautilus-properties-model.h"
+ #include "nautilus-properties-item.h"
+ #include "nautilus-scheme.h"
+@@ -220,6 +221,24 @@ typedef enum
+ 
+ enum
+ {
++#ifdef G_OS_WIN32
++    /* POSIX constants for unreachable Unix editor code, not Windows ACL values. */
++    UNIX_PERM_SUID = 04000,
++    UNIX_PERM_SGID = 02000,
++    UNIX_PERM_STICKY = 01000,
++    UNIX_PERM_USER_READ = 00400,
++    UNIX_PERM_USER_WRITE = 00200,
++    UNIX_PERM_USER_EXEC = 00100,
++    UNIX_PERM_USER_ALL = 00700,
++    UNIX_PERM_GROUP_READ = 00040,
++    UNIX_PERM_GROUP_WRITE = 00020,
++    UNIX_PERM_GROUP_EXEC = 00010,
++    UNIX_PERM_GROUP_ALL = 00070,
++    UNIX_PERM_OTHER_READ = 00004,
++    UNIX_PERM_OTHER_WRITE = 00002,
++    UNIX_PERM_OTHER_EXEC = 00001,
++    UNIX_PERM_OTHER_ALL = 00007
++#else
+     UNIX_PERM_SUID = S_ISUID,
+     UNIX_PERM_SGID = S_ISGID,
+     UNIX_PERM_STICKY = 01000,           /* S_ISVTX not defined on all systems */
+@@ -235,6 +254,7 @@ enum
+     UNIX_PERM_OTHER_WRITE = S_IWOTH,
+     UNIX_PERM_OTHER_EXEC = S_IXOTH,
+     UNIX_PERM_OTHER_ALL = S_IROTH | S_IWOTH | S_IXOTH
++#endif
+ };
+ 
+ typedef enum
+@@ -506,7 +526,22 @@ navigate_permissions_page (NautilusPropertiesWidget *self,
+                            GParamSpec               *params,
+                            GtkWidget                *widget)
+ {
++#ifdef G_OS_WIN32
++    if (self->files == NULL || is_multi_file_window (self))
++    {
++        return;
++    }
++    g_autoptr (GFile) location = nautilus_file_get_location (get_file (self));
++    if (!nautilus_platform_show_file_properties (location))
++    {
++        AdwDialog *dialog = adw_alert_dialog_new (_("Could not open Windows properties"), NULL);
++        adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
++        adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
++        adw_dialog_present (dialog, GTK_WIDGET (self));
++    }
++#else
+     adw_navigation_view_push_by_tag (self->nav_view, "permissions");
++#endif
+ }
+ 
+ static GdkPaintable *
+@@ -1011,7 +1046,10 @@ remove_from_dialog (NautilusPropertiesWidget *self,
+ 
+     g_return_if_fail (link != NULL);
+ 
+-    g_hash_table_remove (self->initial_permissions, file);
++    if (self->initial_permissions != NULL)
++    {
++        g_hash_table_remove (self->initial_permissions, file);
++    }
+ 
+     g_signal_handlers_disconnect_by_func (file,
+                                           G_CALLBACK (file_changed_callback),
+@@ -1251,6 +1289,9 @@ static void
+ update_permissions_navigation_row (NautilusPropertiesWidget *self,
+                                    PermissionsInfo          *permissions_info)
+ {
++#ifdef G_OS_WIN32
++    gtk_label_set_text (GTK_LABEL (self->permissions_value_label), "");
++#else
+     if (!permissions_info->is_multi_file_window)
+     {
+         uid_t user_id = geteuid ();
+@@ -1278,6 +1319,7 @@ update_permissions_navigation_row (NautilusPropertiesWidget *self,
+ 
+         gtk_label_set_text (GTK_LABEL (self->permissions_value_label), text);
+     }
++#endif
+ }
+ 
+ static void
+@@ -2907,6 +2949,9 @@ execution_bit_changed (NautilusPropertiesWidget *self,
+ static gboolean
+ should_show_exectution_switch (NautilusPropertiesWidget *self)
+ {
++#ifdef G_OS_WIN32
++    return FALSE;
++#else
+     if (is_multi_file_window (self))
+     {
+         return FALSE;
+@@ -2914,6 +2959,7 @@ should_show_exectution_switch (NautilusPropertiesWidget *self)
+ 
+     const char *mime_type = nautilus_file_get_mime_type (get_file (self));
+     return g_content_type_can_be_executable (mime_type);
++#endif
+ }
+ 
+ static void
+@@ -3327,6 +3373,10 @@ set_active_from_umask (AdwComboRow    *combo_row,
+                        PermissionType  type,
+                        FilterType      filter_type)
+ {
++#ifdef G_OS_WIN32
++    /* No POSIX mode editor is offered on Windows. */
++    return;
++#else
+     GListModel *model = adw_combo_row_get_model (combo_row);
+     mode_t initial;
+     mode_t mask;
+@@ -3429,6 +3479,7 @@ set_active_from_umask (AdwComboRow    *combo_row,
+             break;
+         }
+     }
++#endif
+ }
+ 
+ static gboolean
+@@ -3514,6 +3565,11 @@ on_change_permissions_clicked (NautilusPropertiesWidget *self)
+ static void
+ setup_permissions_page (NautilusPropertiesWidget *self)
+ {
++#ifdef G_OS_WIN32
++    self->initial_permissions = g_hash_table_new (g_direct_hash, g_direct_equal);
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->permissions_navigation_row),
++                                   _("_Windows properties"));
++#else
+     self->initial_permissions = NULL;
+ 
+     if (all_can_get_permissions (self->files))
+@@ -3553,6 +3609,7 @@ setup_permissions_page (NautilusPropertiesWidget *self)
+ 
+         gtk_stack_set_visible_child_name (GTK_STACK (self->permissions_stack), "permission-indeterminable");
+     }
++#endif
+ }
+ 
+ static void
+@@ -3589,6 +3646,15 @@ refresh_extension_model_pages (NautilusPropertiesWidget *self)
+ static gboolean
+ should_show_permissions (NautilusPropertiesWidget *self)
+ {
++#ifdef G_OS_WIN32
++    if (self->files == NULL || is_multi_file_window (self) ||
++        nautilus_file_is_in_trash (get_file (self)))
++    {
++        return FALSE;
++    }
++    g_autoptr (GFile) location = nautilus_file_get_location (get_file (self));
++    return g_file_is_native (location);
++#else
+     GList *l;
+ 
+     /* Don't show permissions for Trash since they're not really file system
+@@ -3603,6 +3669,7 @@ should_show_permissions (NautilusPropertiesWidget *self)
+     }
+ 
+     return TRUE;
++#endif
+ }
+ 
+ static void

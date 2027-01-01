@@ -1,4 +1,4 @@
-# RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.2)
+# RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.3)
 
 This is the actual GNOME Files codebase, not another file-manager UI.
 It is an **initial source/patch checkpoint**, not an executable or a Windows build.
@@ -7,7 +7,7 @@ It is an **initial source/patch checkpoint**, not an executable or a Windows bui
 
 - `upstream/` — untouched Nautilus 51.2. All 565 Git blobs match the upstream commit.
 - `upstream-manifest.json` — original file names, modes, lengths and blob SHA-1 hashes.
-- `patches/` — seven ordered port patches (including the original three).
+- `patches/` — eight ordered port patches (including the original three).
 - `tools/port.py` — offline verification, non-overwriting preparation and host test.
 - `tests/` — portable Windows filename and logical-drive model tests.
 - `LICENSE` — GNU GPL version 3 text copied from upstream.
@@ -53,3 +53,5 @@ upstream files are never changed.
 
 Полный Meson configure, компиляция и GUI на Windows ещё не выполнены.
 Подробности: `../../docs/explorer/nautilus-port-audit.md`.
+
+Checkpoint 0.3 adds native Windows Properties through the system Shell; POSIX UID/GID and chmod editing is not mapped to Windows ACLs. The system Security page handles actual Windows permissions. Runtime Windows verification is pending.

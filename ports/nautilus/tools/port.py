@@ -21,6 +21,7 @@ PATCHES = (
     "0005-win32-known-folders.patch",
     "0006-win32-drive-discovery.patch",
     "0007-win32-xdg-portal-split.patch",
+    "0008-win32-native-file-properties.patch",
 )
 EXPECTED_COMMIT = "e77b8eed669fa68aad6dc50d86e2f971fe591b67"
 EXPECTED_TREE = "1e3295f38644947223c54c4df55aed07494c8cc3"
