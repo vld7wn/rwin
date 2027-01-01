@@ -7,7 +7,8 @@ param(
     [int]$TimeoutSeconds = 45,
     [string]$Runtime,
     [string]$Language,
-    [switch]$IsolatedPath
+    [switch]$IsolatedPath,
+    [switch]$Trash
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') {
@@ -37,8 +38,15 @@ if ($Runtime) {
 } elseif ($IsolatedPath) {
     $env:PATH = (Join-Path $root 'bin') + ';' + (Join-Path $env:SystemRoot 'System32') + ';' + $env:SystemRoot
 }
-$stdout = Join-Path $logsDir 'window-stdout.txt'
-$stderr = Join-Path $logsDir 'window-stderr.txt'
+$logPrefix = if ($Trash) { 'trash-window' } else { 'window' }
+$expectedTitle = if ($Trash) {
+    if ($Language -eq 'ru') {
+        -join ([char[]]@(0x041A,0x043E,0x0440,0x0437,0x0438,0x043D,0x0430))
+    } else { 'Trash' }
+} else { $fixtureName }
+$target = if ($Trash) { 'trash:///' } else { $fixture }
+$stdout = Join-Path $logsDir ($logPrefix + '-stdout.txt')
+$stderr = Join-Path $logsDir ($logPrefix + '-stderr.txt')
 $process = $null
 $stdoutTask = $null
 $stderrTask = $null
@@ -48,7 +56,7 @@ try {
     # Start-Process -PassThru can lose the exit-code handle after process exit.
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $exe
-    $start.Arguments = '--new-window "' + $fixture + '"'
+    $start.Arguments = '--new-window "' + $target + '"'
     $start.WorkingDirectory = $root
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -67,7 +75,7 @@ try {
         $process.Refresh()
         if ($process.HasExited) { throw "RustExplorer exited before showing window (code $($process.ExitCode))." }
         if ($process.MainWindowHandle -ne [IntPtr]::Zero -and
-            $process.MainWindowTitle.Contains($fixtureName) -and $process.Responding) {
+            $process.MainWindowTitle.Contains($expectedTitle) -and $process.Responding) {
             $handle = $process.MainWindowHandle
             break
         }
@@ -93,6 +101,7 @@ try {
         isolatedPath = [bool]($IsolatedPath -or $Runtime)
         screenshot = 'not-captured'
         scope = 'Disposable Windows CI; launch and responsive window only'
+        location = if ($Trash) { 'trash:///' } else { 'disposable-fixture' }
     }
     # PrintWindow captures this specific window, not the runner's desktop.
     # An unavailable/black capture is not substituted or treated as GUI evidence.
@@ -128,7 +137,7 @@ public static class RustExplorerWindowCapture {
                         }
                     }
                     if ($captured -and $colors.Count -ge 8) {
-                        $bmp.Save((Join-Path $logsDir 'window.png'),[Drawing.Imaging.ImageFormat]::Png)
+                        $bmp.Save((Join-Path $logsDir ($logPrefix + '.png')),[Drawing.Imaging.ImageFormat]::Png)
                         $result.screenshot = 'captured'
                     }
                 } finally { $bmp.Dispose() }
@@ -142,9 +151,9 @@ public static class RustExplorerWindowCapture {
     if ($null -eq $exitCode -or $exitCode -ne 0) { throw "RustExplorer exit code $exitCode" }
     $result['exitCode'] = $exitCode
     if (-not (Test-Path -LiteralPath (Join-Path $fixture $unicodeName) -PathType Leaf)) { throw 'Fixture unexpectedly changed.' }
-    $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logsDir 'window-smoke.json') -Encoding UTF8
+    $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logsDir ($logPrefix + '-smoke.json')) -Encoding UTF8
     $result | ConvertTo-Json | Write-Host
-    Write-Host 'GUI smoke: responsive directory window and normal shutdown.'
+    Write-Host ('GUI smoke: responsive ' + $target + ' window and normal shutdown.')
 } finally {
     if ($null -ne $process) {
         try {

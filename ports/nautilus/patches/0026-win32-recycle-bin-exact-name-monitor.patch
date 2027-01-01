@@ -1,0 +1,168 @@
+From 271ad41e7da5fb791456c1a5e0f41e1ff4e2cf62 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 23:05:11 +0300
+Subject: [PATCH] Require exact typed trash filenames and test native monitor
+ refresh
+
+---
+ src/nautilus-win32-trash-gfile.c          | 14 +++++
+ src/nautilus-win32-trash.c                |  5 +-
+ test/displayless/test-win32-recycle-bin.c | 70 ++++++++++++++++++++++-
+ 3 files changed, 85 insertions(+), 4 deletions(-)
+
+diff --git a/src/nautilus-win32-trash-gfile.c b/src/nautilus-win32-trash-gfile.c
+index 8eb620e..0aec1c6 100644
+--- a/src/nautilus-win32-trash-gfile.c
++++ b/src/nautilus-win32-trash-gfile.c
+@@ -467,6 +467,20 @@ static void
+ trash_file_monitor_init (TrashFileMonitor *self)
+ {
+     self->cancellable = g_cancellable_new ();
++    /* The directory may have just been enumerated before its monitor is
++     * attached. Seed from an available immutable snapshot so the first
++     * actual poll notices changes between enumeration and registration. */
++    g_mutex_lock (&snapshot_lock);
++    if (cached_snapshot != NULL)
++    {
++        self->ids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++        for (guint i = 0; i < cached_snapshot->len; i++)
++        {
++            NautilusWin32TrashItem *item = g_ptr_array_index (cached_snapshot, i);
++            g_hash_table_add (self->ids, g_strdup (item->id));
++        }
++    }
++    g_mutex_unlock (&snapshot_lock);
+     self->timer = g_timeout_source_new_seconds (3);
+     g_source_set_priority (self->timer, G_PRIORITY_LOW);
+     g_source_set_callback (self->timer, monitor_tick, self, NULL);
+diff --git a/src/nautilus-win32-trash.c b/src/nautilus-win32-trash.c
+index b6374c6..a996b08 100644
+--- a/src/nautilus-win32-trash.c
++++ b/src/nautilus-win32-trash.c
+@@ -112,8 +112,11 @@ read_item (IShellItem *shell, GError **error)
+         g_autofree char *parsing_basename = g_path_get_basename (parsing);
+         /* System.FileName is the Shell's full file name including extension.
+          * Never accept the physical recycled storage name as an original. */
++        /* Display/edit strings can hide extensions. If the typed full
++         * filename is unavailable, the item may be listed, but restore
++         * must fail closed rather than guess the destination. */
+         const char *name = file_name != NULL && *file_name &&
+-                           g_ascii_strcasecmp (file_name, parsing_basename) != 0 ? file_name : edit;
++                           g_ascii_strcasecmp (file_name, parsing_basename) != 0 ? file_name : NULL;
+         if (parent != NULL && g_path_is_absolute (parent) && name != NULL && *name != '\0' &&
+             !g_str_equal (name, ".") && !g_str_equal (name, "..") &&
+             strpbrk (name, "\\/:") == NULL)
+diff --git a/test/displayless/test-win32-recycle-bin.c b/test/displayless/test-win32-recycle-bin.c
+index e016d5d..0a7e0f3 100644
+--- a/test/displayless/test-win32-recycle-bin.c
++++ b/test/displayless/test-win32-recycle-bin.c
+@@ -80,6 +80,51 @@ trash_fixture (GFile *file)
+     g_assert_false (g_file_query_exists (file, NULL));
+ }
+ 
++typedef struct
++{
++    GHashTable *created;
++    GHashTable *removed;
++} MonitorEvents;
++
++static void
++monitor_changed (GFileMonitor *monitor, GFile *file, GFile *other,
++                 GFileMonitorEvent event, gpointer user_data)
++{
++    MonitorEvents *events = user_data;
++    g_autofree char *id = nautilus_win32_trash_file_dup_id (file);
++    if (id == NULL)
++    {
++        return;
++    }
++    if (event == G_FILE_MONITOR_EVENT_CREATED)
++    {
++        g_hash_table_add (events->created, g_steal_pointer (&id));
++    }
++    else if (event == G_FILE_MONITOR_EVENT_DELETED)
++    {
++        g_hash_table_add (events->removed, g_steal_pointer (&id));
++    }
++}
++
++static void
++wait_for_event (GHashTable *events, const char *id)
++{
++    gint64 deadline = g_get_monotonic_time () + 12 * G_USEC_PER_SEC;
++    do
++    {
++        while (g_main_context_iteration (NULL, FALSE))
++        {
++        }
++        if (g_hash_table_contains (events, id))
++        {
++            return;
++        }
++        g_usleep (25 * 1000);
++    }
++    while (g_get_monotonic_time () < deadline);
++    g_error ("No native Recycle Bin monitor event for the exact fixture identity");
++}
++
+ static void
+ test_recycle_restore (void)
+ {
+@@ -97,8 +142,8 @@ test_recycle_restore (void)
+     g_autoptr (GFile) root = g_file_new_build_filename (g_get_home_dir (), root_name, NULL);
+     g_autoptr (GFile) a_dir = g_file_get_child (root, "a");
+     g_autoptr (GFile) b_dir = g_file_get_child (root, "b");
+-    g_autoptr (GFile) a = g_file_get_child (a_dir, "Тест-данные.β.txt");
+-    g_autoptr (GFile) b = g_file_get_child (b_dir, "Тест-данные.β.txt");
++    g_autoptr (GFile) a = g_file_get_child (a_dir, "Тест-данные.β.txt.txt");
++    g_autoptr (GFile) b = g_file_get_child (b_dir, "Тест-данные.β.txt.txt");
+     g_autoptr (GFile) folder = g_file_get_child (root, "Папка");
+     g_autoptr (GFile) nested = g_file_get_child (folder, "nested.txt");
+     g_assert_true (g_file_make_directory (root, NULL, &error));
+@@ -151,7 +196,13 @@ test_recycle_restore (void)
+     g_assert_true (g_file_enumerator_close (enumeration, NULL, &error));
+     g_assert_no_error (error);
+     g_test_message ("Original Nautilus trash URI enumerates both native entries with typed original metadata");
+-
++    g_autoptr (GHashTable) created = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++    g_autoptr (GHashTable) removed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++    MonitorEvents events = { created, removed };
++    g_autoptr (GFileMonitor) monitor = g_file_monitor_directory (virtual_root, 0, NULL, &error);
++    g_assert_no_error (error);
++    g_assert_nonnull (monitor);
++    g_signal_connect (monitor, "changed", G_CALLBACK (monitor_changed), &events);
+ 
+     /* Conflict must leave the existing destination and selected bin entry
+      * untouched. The test removes only its own collision fixture afterwards. */
+@@ -177,15 +228,28 @@ test_recycle_restore (void)
+     g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+     g_clear_error (&error);
+     g_test_message ("Selected files restored to exact paths with unchanged contents; stale token rejected");
++    wait_for_event (removed, a_item->id);
++    wait_for_event (removed, b_item->id);
++    g_autoptr (GFile) stale = g_file_get_child (virtual_root, a_item->id);
++    g_autoptr (GFileInfo) stale_info = g_file_query_info (stale, "standard::*", 0, NULL, &error);
++    g_assert_null (stale_info);
++    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
++    g_clear_error (&error);
++    g_test_message ("Native directory monitor reports removals and drops stale metadata");
+ 
+     trash_fixture (folder);
+     g_autoptr (GPtrArray) folders = wait_for_recycled (folder, NULL);
+     NautilusWin32TrashItem *folder_item = find_fixture (folders, folder);
+     g_assert_true (folder_item->directory);
++    wait_for_event (created, folder_item->id);
+     g_assert_true (nautilus_win32_trash_restore (folder_item->id, NULL, &error));
+     g_assert_no_error (error);
+     check_fixture (nested, "nested payload");
+     g_test_message ("Native folder restore preserved nested file contents");
++    wait_for_event (removed, folder_item->id);
++    g_test_message ("Native directory monitor reports creation and removal of the exact folder identity");
++    g_assert_true (g_file_monitor_cancel (monitor));
++    g_signal_handlers_disconnect_by_data (monitor, &events);
+ 
+     GFile *cleanup[] = { a, b, nested, folder, a_dir, b_dir, root };
+     for (guint i = 0; i < G_N_ELEMENTS (cleanup); i++)
+-- 
+2.56.1
+

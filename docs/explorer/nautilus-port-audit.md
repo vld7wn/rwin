@@ -446,3 +446,8 @@ upstream Meson options; Windows configure ещё не делался.
 - CI 53190374541 compiled patch 0024 on Windows; 17 original displayless suites passed, native Recycle Bin fixture test failed to find its exact original path. This is not a validated restore implementation.
 - Patch 0025 registers a process-local GIO trash URI adapter for Nautilus's original directory view, not a second GUI. It uses opaque identities, typed metadata, bounded snapshot cache and a low-priority directory monitor; it routes the original restore action to the native adapter. Windows fuzzy trash undo is disabled until exact identities can be captured.
 - No selected permanent delete, copying, opening contents of deleted folders or arbitrary move through the virtual backend yet. Failure is explicit. Added guarded diagnostics and virtual-root tests; Windows build and fixture results pending.
+
+## Recycle Bin exact-name and monitor gates — patch 0026
+
+- CI 53191719265 completed 318 Windows build tasks, 18/18 displayless suites (including the native recycle fixture suite), 10/10 bookmark repeats. Russian normal-directory window responded in 828 ms and closed with exit 0. Original testlog was overwritten by the repeated bookmark run; the full per-case log will be retained from patch 0026 onward.
+- Patch 0026 forbids inferring missing extensions; an absent or ambiguous typed filename cannot restore. It adds same-name double-extension Unicode fixtures and monitor creation/removal checks, and preserves full first-run test logs. Workflow explicitly fails if the native fixture is skipped, separately opens original trash GUI in Russian and captures the actual window. Native verification pending.

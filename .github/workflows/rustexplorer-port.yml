@@ -96,6 +96,12 @@ jobs:
           # Real Recycle Bin test is guarded by both this explicit opt-in and GITHUB_ACTIONS.
           export RUSTEXPLORER_TEST_RECYCLE=1
           meson test -C _rustexplorer-build --print-errorlogs
+          # Keep the complete first test run; repeating bookmarks overwrites Meson's logs.
+          cp _rustexplorer-build/meson-logs/testlog.txt _rustexplorer-logs/full-displayless-testlog.txt
+          cp _rustexplorer-build/meson-logs/testlog.junit.xml _rustexplorer-logs/full-displayless-testlog.junit.xml
+          # A skip of the native fixture test cannot count as validated recycling.
+          grep -F 'Native folder restore preserved nested file contents' _rustexplorer-logs/full-displayless-testlog.txt
+          grep -F 'Native directory monitor reports creation and removal of the exact folder identity' _rustexplorer-logs/full-displayless-testlog.txt
           meson test -C _rustexplorer-build --print-errorlogs --repeat 10 --num-processes 1 test-bookmarks
       - name: Stage linked development snapshot with corresponding source
         if: always()
@@ -128,6 +134,16 @@ jobs:
             -Preview "$(cygpath -w _rustexplorer-linked-preview)" \
             -Logs "$(cygpath -w _rustexplorer-logs)" \
             -Runtime "$(cygpath -w /ucrt64)" -Language ru
+      - name: Open original Recycle Bin view on Windows
+        if: always() && hashFiles('_rustexplorer-linked-preview/bin/RustExplorer.exe') != ''
+        timeout-minutes: 3
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/smoke-window.ps1)" \
+            -Preview "$(cygpath -w _rustexplorer-linked-preview)" \
+            -Logs "$(cygpath -w _rustexplorer-logs)" \
+            -Runtime "$(cygpath -w /ucrt64)" -Language ru -Trash
       - name: Inventory the native Windows DLL closure and installed package versions
         if: always() && hashFiles('_rustexplorer-linked-preview/bin/RustExplorer.exe') != ''
         shell: msys2 {0}

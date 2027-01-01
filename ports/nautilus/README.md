@@ -149,5 +149,9 @@ It does not read or move physical $Recycle.Bin storage. Patch 0024 compiled on W
 exact original path (CI 53190374541). All 17 other displayless suites passed.
 Patch 0025 adds the process-local read-only trash URI view, native selection
 restore, and diagnostics for the actual Shell original-path metadata.
-Native Windows verification is pending; file opening inside the bin, selected
+CI 53191719265: Windows native build and 18/18 displayless suites pass,
+10/10 repeated bookmarks, responsive normal directory window and normal exit.
+Patch 0026 refuses to infer hidden extensions from display/edit names, adds
+monitor event tests for the exact fixtures, and adds a separate GUI trash smoke.
+Patch 0026 verification is pending; file opening inside the bin, selected
 permanent deletion, and exact undo are intentionally not yet enabled.

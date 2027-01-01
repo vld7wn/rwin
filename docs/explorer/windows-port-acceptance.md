@@ -12,7 +12,7 @@ Scope: original Nautilus 51.2 C/GTK4/Libadwaita port, not the historical Rust UI
 | File operations | Original displayless copy/move/rename/link/archive and undo tests run; verify interactive GUI, permission failures, paths exceeding MAX_PATH, removable drives and long Unicode names. Guard against reparse traversal; adversarial concurrent modification audit still open. |
 | Favorites/bookmarks | Persistent store and native bookmark repeat tests pass; verify actual application relaunch, move/rename and external changes. External moves outside the application's notifications lack verified persistent identity. |
 | Search | Original simple folder search; Windows indexing, facets/media metadata, content search not completed. |
-| Recycle Bin | Query and confirmed emptying adapted; native list/restore still open. Check on a disposable account/fixture only. |
+| Recycle Bin | Native list/restore adapter and process-local original GIO trash view compiled; 18/18 suites pass in CI 53191719265. Exact-name, monitor events and actual trash-window CI checks pending in 0026. Permanent selected deletion, deleted-folder contents, trash undo still open. Check on a disposable account/fixture only. |
 | Icons & thumbnails | Original GTK theme and native shell thumbnail provider; Windows file-type icon extraction and preview coverage still need verification. |
 | Network | Windows path/mapped drive adaptation; native network discovery remains open, no GVFS daemon requirement. |
 | Visual & resource acceptance | Compare original GTK layout in both themes and at 100/125/150/200% DPI on real Windows; measure startup, idle/copy/search CPU, memory separately on real PC and VM. |
