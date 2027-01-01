@@ -394,3 +394,9 @@ upstream Meson options; Windows configure ещё не делался.
 - x64 preview with 124 locales and --version success, artifact 18401440341, SHA256 e08277b5eeec6cdd420d170b1690dcf544496b3a188e5ed7e96c1dcdd03717a1.
 - https://github.com/vld7wn/rwin/actions/runs/53136495376/artifacts/18401440341
 - Next: a separate GUI smoke test opens a uniquely named temporary directory and verifies a responsive native window and normal shutdown. Optional PrintWindow capture is actual window pixels only. No user system settings or real data touched. Full visual parity and performance not implied by this smoke test.
+
+## Runtime dependency inventory
+
+- Four portable tests of the PE import-closure audit pass (transitive graphs with loops, unresolved dependencies, OS-library shadowing and import name parsing).
+- A dedicated Windows CI step will record recursive application/UCRT64 DLL dependencies, SHA-256, exact installed package ownership/version and known resource paths. This is diagnostic only; runtime DLLs are not redistributed. Runtime-loaded plug-ins and image loaders are not covered by the static import audit.
+- The GUI smoke JSON is written only after normal shutdown, so it cannot report success before that final condition is checked.

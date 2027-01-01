@@ -92,10 +92,17 @@ until audited; no claim that the current extraction is a race-proof sandbox.
 Windows CI 53126479375 confirmed Autoar compilation and Nautilus Meson
 configuration. Blueprint 0.22.2 failed decoding UTF-8 with Windows cp1252;
 patch 0013 sets Python UTF-8 mode for the unchanged upstream UI resources.
-Next compile is pending; no usable Windows executable yet.
+Subsequent native compilation and the 17 displayless suites succeeded.
 
 Checkpoint 0.8 addresses Windows C and test-fixture compatibility (0014–0016).
 CI will retain linked development executables only when native PE x64 output,
 Autoar source digest, schema and Russian translation are present. The snapshot
 includes the complete corresponding sources and checksum inventory, not the
 MSYS2 runtime DLL collection; it is not a standalone distribution.
+
+Runtime audit: `tools/audit-runtime.py` recursively inspects PE imports of the
+linked EXE and accompanying DLLs on Windows, records the installed UCRT64
+package owners and versions plus DLL hashes, and reports unresolved imports.
+It never copies system/runtime DLLs. Runtime-loaded plug-ins and resource data
+still require separate testing. Four independent audit logic tests cover cycles,
+missing dependencies, reserved system DLL shadowing and import parsing.

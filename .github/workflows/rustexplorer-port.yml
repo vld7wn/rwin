@@ -27,6 +27,8 @@ jobs:
         run: python3 ports/nautilus/tools/port.py fetch
       - name: Compile and run portable model tests
         run: python3 ports/nautilus/tools/port.py test
+      - name: Validate PE dependency audit logic
+        run: python3 ports/nautilus/tests/test-runtime-audit.py
       - name: Install GLib development headers for the isolated store tests
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev
       - name: Test favorites storage, reload, relocation and failure handling
@@ -120,6 +122,15 @@ jobs:
           powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/smoke-window.ps1)" \
             -Preview "$(cygpath -w _rustexplorer-linked-preview)" \
             -Logs "$(cygpath -w _rustexplorer-logs)"
+      - name: Inventory the native Windows DLL closure and installed package versions
+        if: always() && hashFiles('_rustexplorer-linked-preview/bin/RustExplorer.exe') != ''
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python ports/nautilus/tools/audit-runtime.py \
+            --preview _rustexplorer-linked-preview \
+            --runtime "$(cygpath -w /ucrt64)" \
+            --out _rustexplorer-logs/runtime-audit.json
       - name: Preserve linked development snapshot (not a release)
         if: always()
         uses: actions/upload-artifact@v4

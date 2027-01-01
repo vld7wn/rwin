@@ -111,13 +111,13 @@ public static class RustExplorerWindowCapture {
             }
         }
     } catch { Write-Host "Optional window capture unavailable: $($_.Exception.Message)" }
-    $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logsDir 'window-smoke.json') -Encoding UTF8
-    $result | ConvertTo-Json | Write-Host
     # Close only this exact process, never other running programs.
     [void]$process.CloseMainWindow()
     if (-not $process.WaitForExit(15000)) { throw 'RustExplorer did not exit after closing its window.' }
     if ($process.ExitCode -ne 0) { throw "RustExplorer exit code $($process.ExitCode)" }
     if (-not (Test-Path -LiteralPath (Join-Path $fixture $unicodeName) -PathType Leaf)) { throw 'Fixture unexpectedly changed.' }
+    $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logsDir 'window-smoke.json') -Encoding UTF8
+    $result | ConvertTo-Json | Write-Host
     Write-Host 'GUI smoke: responsive directory window and normal shutdown.'
 } finally {
     if ($null -ne $process) {
