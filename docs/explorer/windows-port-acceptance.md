@@ -6,9 +6,9 @@ Scope: original Nautilus 51.2 C/GTK4/Libadwaita port, not the historical Rust UI
 | --- | --- |
 | Source identity | Frozen 565 upstream Git blobs, exact tag/commit/tree; ordered patches apply. |
 | Build | Windows UCRT64 native x64 PE, 314/314 targets; original displayless suite 17/17; bookmark suite 10/10 repeated checks. |
-| Launch | Actual Windows 940x600 native GTK window captured on disposable CI runner, C:/D: drives and Unicode fixture visible. Exit status verification still in progress. |
-| Localization | 124 compiled locales including Russian; actual Russian GUI screenshot still to be verified. |
-| Runtime | 70 imported UCRT64 DLL names, 47 package owners, zero unresolved static imports. Runtime-loaded plug-ins/resources need feature testing. Verify the clean-PATH launcher on Windows; no global installation or PATH changes. |
+| Launch | PASS — CI 53168219178: responsive Windows GTK window, C:/D: drives and Unicode fixture visible, startup 1207 ms, normal exit code 0. |
+| Localization | PASS — 124 compiled locales; Russian GUI screenshot shows original translated sidebar/title in CI 53168219178. |
+| Runtime | 70 imported UCRT64 DLL names, 47 package owners, zero unresolved static imports. Runtime-loaded plug-ins/resources need feature testing. Clean-PATH GUI launch and launcher version/missing-runtime checks PASS; no global installation or PATH changes. |
 | File operations | Original displayless copy/move/rename/link/archive and undo tests run; verify interactive GUI, permission failures, paths exceeding MAX_PATH, removable drives and long Unicode names. Guard against reparse traversal; adversarial concurrent modification audit still open. |
 | Favorites/bookmarks | Persistent store and native bookmark repeat tests pass; verify actual application relaunch, move/rename and external changes. External moves outside the application's notifications lack verified persistent identity. |
 | Search | Original simple folder search; Windows indexing, facets/media metadata, content search not completed. |

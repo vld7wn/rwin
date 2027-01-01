@@ -52,7 +52,7 @@ upstream files are never changed.
 Meson configure для Windows UCRT64 прошёл (CI 53126479375), компиляция
 C/GTK завершена: 314/314 целей, RustExplorer.exe скомпонован.
 Командный запуск --version и 17/17 штатных наборов подтверждены (CI 53136495376).
-Проверка настоящего GUI выполняется отдельно, в одноразовой Windows CI-среде.
+Проверка настоящего GUI пройдена: Windows CI 53168219178, русская локализация, окно каталога, корректное закрытие (код 0).
 Подробности: `../../docs/explorer/nautilus-port-audit.md`.
 
 Checkpoint 0.3 adds native Windows Properties through the system Shell; POSIX UID/GID and chmod editing is not mapped to Windows ACLs. The system Security page handles actual Windows permissions. Runtime Windows verification is pending.
@@ -129,3 +129,13 @@ images, 47 package owners, zero unresolved static imports. Patch 0023 bypasses
 a GVFS-only network mount for Windows internal-place readiness; native network
 discovery remains incomplete. The next smoke uses an owned process handle,
 restricted PATH and Russian LANGUAGE to verify actual localization.
+
+**Verified native GUI checkpoint:** [CI 53168219178](https://github.com/vld7wn/rwin/actions/runs/53168219178)
+passed both jobs, including 17/17 original displayless suites, 10/10 repeated
+bookmark tests, responsive Russian GTK window in 1.207 seconds and exit code 0,
+complete static import inventory, and version/missing-runtime launcher checks.
+[Verified development artifact](https://github.com/vld7wn/rwin/actions/runs/53168219178/artifacts/18414110856).
+This verified GUI preview is not a standalone distribution or fully qualified
+port; known limitations and remaining acceptance gates are documented in
+`../../docs/explorer/windows-port-acceptance.md`. The exact observed UCRT64
+package command is in the preview's `runtime-packages.txt`.
