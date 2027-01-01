@@ -31,6 +31,7 @@ jobs:
         run: |
           python3 ports/nautilus/tests/test-runtime-audit.py
           python3 ports/nautilus/tests/test-seal-runtime-preview.py
+          python3 ports/nautilus/tests/test-local-runtime-plan.py
       - name: Install GLib development headers for the isolated store tests
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev
       - name: Test favorites storage, reload, relocation and failure handling
@@ -38,7 +39,7 @@ jobs:
 
   windows-ucrt64:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -167,6 +168,28 @@ jobs:
           powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/test-launcher.ps1)" \
             -Preview "$(cygpath -w _rustexplorer-linked-preview)" \
             -Runtime "$(cygpath -w /ucrt64)"
+      - name: Plan exact official packages for user-local runtime setup
+        if: success()
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python ports/nautilus/tools/plan-local-runtime.py \
+            --preview _rustexplorer-linked-preview \
+            --runtime "$(cygpath -w /ucrt64)" \
+            --audit _rustexplorer-logs/runtime-audit.json | tee _rustexplorer-logs/local-runtime-plan.log
+      - name: Prepare and launch from clean local runtime with no installed MSYS2 path
+        timeout-minutes: 18
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cp -a _rustexplorer-linked-preview '_rustexplorer-local runtime smoke'
+          powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/test-local-runtime.ps1)" \
+            -Preview "$(cygpath -w '_rustexplorer-local runtime smoke')"
+          mkdir -p _rustexplorer-logs/local-runtime
+          powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/smoke-window.ps1)" \
+            -Preview "$(cygpath -w '_rustexplorer-local runtime smoke')" \
+            -Logs "$(cygpath -w _rustexplorer-logs/local-runtime)" \
+            -Runtime "$(cygpath -w '_rustexplorer-local runtime smoke/runtime/ucrt64')" -Language ru
       - name: Preserve linked development snapshot (not a release)
         if: always()
         uses: actions/upload-artifact@v4

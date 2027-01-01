@@ -185,3 +185,10 @@ Undo/Redo manager. Redo checks the original file identity before any
 selection is touched. A failure stops rather than guessing or permanently
 deleting. Native opt-in CI now exercises the ordinary operation and Undo/Redo
 manager with unique disposable fixtures; Windows verification pending.
+
+Stage 31 addresses the real-PC missing UCRT64 message. The development ZIP
+will offer a first-run download of the exact official MSYS2 runtime packages
+with size/SHA-256 and linked DLL SHA-256 checks; no machine-wide installation.
+User-local runtime provisioning and a native GUI smoke in a separate path
+with spaces are mandatory CI gates. First run requires Internet; subsequent
+launches use the local runtime. Pending native verification.
