@@ -1,0 +1,166 @@
+From 9e3ceaf98b7038d547d617692048d6583713e3b7 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Sat, 2 Jan 2027 01:55:14 +0300
+Subject: [PATCH] Avoid unsupported GNOME D-Bus service proxies on Windows
+
+---
+ src/nautilus-application.c                |  8 +++++++-
+ src/nautilus-dbus-launcher.c              | 22 +++++++++++++++++++++-
+ src/nautilus-sidebar.c                    |  2 ++
+ test/displayless/test-win32-recycle-bin.c | 13 +++++++++++++
+ 4 files changed, 43 insertions(+), 2 deletions(-)
+
+diff --git a/src/nautilus-application.c b/src/nautilus-application.c
+index 977cdfd..3b1faf2 100644
+--- a/src/nautilus-application.c
++++ b/src/nautilus-application.c
+@@ -1401,7 +1401,13 @@ nautilus_application_new (void)
+ {
+     return g_object_new (NAUTILUS_TYPE_APPLICATION,
+                          "application-id", APPLICATION_ID,
+-                         "flags", G_APPLICATION_HANDLES_COMMAND_LINE | G_APPLICATION_HANDLES_OPEN,
++                         "flags", G_APPLICATION_HANDLES_COMMAND_LINE | G_APPLICATION_HANDLES_OPEN
++#ifdef G_OS_WIN32
++                         /* Windows has no GNOME session bus. Keep separate process
++                          * launches functional without requiring a background daemon. */
++                         | G_APPLICATION_NON_UNIQUE
++#endif
++                         ,
+                          "inactivity-timeout", 12000,
+                          NULL);
+ }
+diff --git a/src/nautilus-dbus-launcher.c b/src/nautilus-dbus-launcher.c
+index a5b36d2..8994404 100644
+--- a/src/nautilus-dbus-launcher.c
++++ b/src/nautilus-dbus-launcher.c
+@@ -82,6 +82,7 @@ nautilus_dbus_launcher_call (NautilusDBusLauncher    *self,
+     }
+ }
+ 
++#ifndef G_OS_WIN32
+ static void
+ on_nautilus_dbus_proxy_ready (GObject      *source_object,
+                               GAsyncResult *res,
+@@ -117,6 +118,8 @@ nautilus_dbus_launcher_create_proxy (NautilusDBusLauncherData *data,
+                               data);
+ }
+ 
++#endif
++
+ gboolean
+ nautilus_dbus_launcher_is_available (NautilusDBusLauncher    *self,
+                                      NautilusDBusLauncherApp  app)
+@@ -124,6 +127,7 @@ nautilus_dbus_launcher_is_available (NautilusDBusLauncher    *self,
+     return (self->data[app]->available && self->data[app]->proxy != NULL);
+ }
+ 
++#ifndef G_OS_WIN32
+ static void
+ activatable_names_received (GObject      *object,
+                             GAsyncResult *res,
+@@ -189,8 +193,16 @@ proxy_ready (GObject      *object,
+     GDBusConnection *connection;
+ 
+     self->proxy = g_dbus_proxy_new_for_bus_finish (res, NULL);
+-    get_activatable_names (self);
++    if (self->proxy == NULL)
++    {
++        return;
++    }
+     connection = g_dbus_proxy_get_connection (self->proxy);
++    if (connection == NULL)
++    {
++        return;
++    }
++    get_activatable_names (self);
+     g_dbus_connection_signal_subscribe (connection,
+                                         "org.freedesktop.DBus",
+                                         "org.freedesktop.DBus",
+@@ -200,6 +212,8 @@ proxy_ready (GObject      *object,
+                                         activatable_services_changed, self, NULL);
+ }
+ 
++#endif
++
+ NautilusDBusLauncher *
+ nautilus_dbus_launcher_get (void)
+ {
+@@ -270,6 +284,7 @@ nautilus_dbus_launcher_init (NautilusDBusLauncher *self)
+     nautilus_dbus_launcher_data_init (self, NAUTILUS_DBUS_LAUNCHER_DISKS);
+     nautilus_dbus_launcher_data_init (self, NAUTILUS_DBUS_LAUNCHER_CONSOLE);
+ 
++#ifndef G_OS_WIN32
+     g_dbus_proxy_new_for_bus (G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, NULL,
+                               "org.freedesktop.DBus",
+                               "/org/freedesktop/DBus",
+@@ -287,4 +302,9 @@ nautilus_dbus_launcher_init (NautilusDBusLauncher *self)
+     nautilus_dbus_launcher_create_proxy (self->data[NAUTILUS_DBUS_LAUNCHER_CONSOLE],
+                                          "org.gnome.Console", "/org/gnome/Console",
+                                          "org.freedesktop.Application");
++#else
++    /* The GNOME Settings, Disks, Console and session bus services are Linux
++     * desktop integrations, not available on Windows. The allocated data
++     * remains valid, with available == FALSE, for the original action gates. */
++#endif
+ }
+diff --git a/src/nautilus-sidebar.c b/src/nautilus-sidebar.c
+index 4fc52d2..0e367d7 100644
+--- a/src/nautilus-sidebar.c
++++ b/src/nautilus-sidebar.c
+@@ -3699,6 +3699,7 @@ nautilus_sidebar_init (NautilusSidebar *sidebar)
+     gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (sidebar->swin), sidebar->list_box);
+ 
+     sidebar->hostname = g_strdup (_("Device"));
++#ifndef G_OS_WIN32
+     sidebar->hostnamed_cancellable = g_cancellable_new ();
+     g_dbus_proxy_new_for_bus (G_BUS_TYPE_SYSTEM,
+                               G_DBUS_PROXY_FLAGS_GET_INVALIDATED_PROPERTIES,
+@@ -3709,6 +3710,7 @@ nautilus_sidebar_init (NautilusSidebar *sidebar)
+                               sidebar->hostnamed_cancellable,
+                               hostname_proxy_new_cb,
+                               sidebar);
++#endif
+ 
+     sidebar->drop_state = DROP_STATE_NORMAL;
+ 
+diff --git a/test/displayless/test-win32-recycle-bin.c b/test/displayless/test-win32-recycle-bin.c
+index a23baec..9d7765f 100644
+--- a/test/displayless/test-win32-recycle-bin.c
++++ b/test/displayless/test-win32-recycle-bin.c
+@@ -9,6 +9,7 @@
+ #include <src/nautilus-file-undo-operations.h>
+ #include <src/nautilus-file-utilities.h>
+ #include <src/nautilus-tag-manager.h>
++#include <src/nautilus-dbus-launcher.h>
+ 
+ /* The only destructive operation in this suite is moving our own newly
+  * created disposable fixture into the real Recycle Bin. No bin emptying,
+@@ -537,6 +538,17 @@ test_normal_trash_undo_redo (void)
+     }
+ }
+ 
++static void
++test_no_gnome_session_services (void)
++{
++    g_autoptr (NautilusDBusLauncher) launcher = nautilus_dbus_launcher_new ();
++    g_assert_false (nautilus_dbus_launcher_is_available (launcher, NAUTILUS_DBUS_LAUNCHER_SETTINGS));
++    g_assert_false (nautilus_dbus_launcher_is_available (launcher, NAUTILUS_DBUS_LAUNCHER_DISKS));
++    g_assert_false (nautilus_dbus_launcher_is_available (launcher, NAUTILUS_DBUS_LAUNCHER_CONSOLE));
++    while (g_main_context_iteration (NULL, FALSE)) {}
++    g_test_message ("Windows GNOME service actions are unavailable without a session daemon");
++}
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -546,6 +558,7 @@ main (int argc, char **argv)
+         return gui_fixture (argv[1], argv[2]);
+     }
+     g_test_init (&argc, &argv, NULL);
++    g_test_add_func ("/win32/session/no-gnome-services", test_no_gnome_session_services);
+     g_test_add_func ("/win32/recycle/invalid-cancelled", test_reject_invalid);
+     g_test_add_func ("/win32/recycle/virtual-root", test_virtual_root);
+     g_test_add_func ("/win32/recycle/restore-fixture", test_recycle_restore);
+-- 
+2.56.1
+
