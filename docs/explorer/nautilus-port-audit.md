@@ -365,3 +365,11 @@ upstream Meson options; Windows configure ещё не делался.
 - Preview staging correctly refused to produce a bundle because the Russian translation scan used the Ninja displayed target name rather than the actual installed filename. Scan now uses Meson intro-installed.json and recursive locale lookup instead.
 - Link exists; no staged preview or CLI version check was delivered from that run.
 - https://github.com/vld7wn/rwin/actions/runs/53134335174
+
+## CI run 53135061688 — native regression improvement
+
+- 314/314 targets linked; 15/17 upstream displayless suites pass.
+- Archive operations and file permissions now pass with patch 0017; original copy/move/rename/trash and filename/search checks remain green.
+- Link access violation and external bookmark timeout remain in this run because it predates patches 0018 and 0019.
+- Stage script in this run still used the old translation name; the corrected script and all 19 patches are being tested in run 53135438115.
+- https://github.com/vld7wn/rwin/actions/runs/53135061688
