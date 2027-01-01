@@ -358,3 +358,10 @@ upstream Meson options; Windows configure ещё не делался.
 - Headless operation error dialog explicitly returns CANCEL when no GDK display is available, avoiding the observed access violation. Existing GUI dialog behavior remains.
 - Native test probes actual symlink capability. If unavailable, it checks that the original operation reports failure and target stays intact, then explicitly skips success-path cases. If available, original link/undo/redo cases are retained. Actual Windows verification is pending.
 - https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createsymboliclinkw
+
+## CI run 53134335174 — staging correction
+
+- Native x64 executable linked again; 13 upstream suites passed, four known failures before 0017–0019.
+- Preview staging correctly refused to produce a bundle because the Russian translation scan used the Ninja displayed target name rather than the actual installed filename. Scan now uses Meson intro-installed.json and recursive locale lookup instead.
+- Link exists; no staged preview or CLI version check was delivered from that run.
+- https://github.com/vld7wn/rwin/actions/runs/53134335174

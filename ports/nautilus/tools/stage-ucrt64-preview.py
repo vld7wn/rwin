@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
 import hashlib
+import json
 import pathlib
 import shutil
 import struct
@@ -47,9 +48,22 @@ def stage(build, autoar, dest):
     schema = build / "data/gschemas.compiled"
     if not schema.is_file():
         raise FileNotFoundError(schema)
-    translations = sorted((build / "po").glob("*/LC_MESSAGES/nautilus-*.mo"))
-    if not any(path.parent.parent.name == "ru" for path in translations):
-        raise ValueError("Russian translation was not built")
+    # Meson/Ninja's displayed translation target name can differ from the
+    # actual file name (nautilus.mo). Use the install manifest first.
+    translations = {}
+    manifest = build / "meson-info/intro-installed.json"
+    if manifest.is_file():
+        for source, installed in json.loads(manifest.read_text(encoding="utf-8")).items():
+            parts = pathlib.PurePosixPath(installed.replace("\\", "/")).parts
+            if len(parts) >= 4 and parts[-3] != "locale" and parts[-4] == "locale" and parts[-2:] == ("LC_MESSAGES", "nautilus.mo"):
+                candidate = pathlib.Path(source)
+                if candidate.is_file():
+                    translations[parts[-3]] = candidate
+    for candidate in (build / "po").rglob("*.mo"):
+        if candidate.parent.name == "LC_MESSAGES" and candidate.name.startswith("nautilus"):
+            translations.setdefault(candidate.parent.parent.name, candidate)
+    if "ru" not in translations:
+        raise ValueError(f"Russian translation was not built; discovered {sorted(translations)}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     # Construct atomically, publishing no incomplete package on errors.
     with tempfile.TemporaryDirectory(prefix="rustexplorer-stage-", dir=dest.parent) as tmp:
@@ -60,8 +74,7 @@ def stage(build, autoar, dest):
         copy_file(schema, stage_dir / "share/glib-2.0/schemas/gschemas.compiled")
         copy_file(ROOT / "upstream/data/org.gnome.nautilus.gschema.xml",
                   stage_dir / "source/original-schema.gschema.xml")
-        for path in translations:
-            lang = path.parent.parent.name
+        for lang, path in sorted(translations.items()):
             copy_file(path, stage_dir / "share/locale" / lang / "LC_MESSAGES/nautilus.mo")
         shutil.copytree(ROOT / "upstream/data/icons/hicolor",
                         stage_dir / "share/icons/hicolor")
