@@ -305,3 +305,11 @@ upstream Meson options; Windows configure ещё не делался.
   header in autoar-extractor.c. Added explicit Win32-only windows.h and
   autoar-win32-entry.h includes to dependency patch 0002. Rebuild pending.
 - https://github.com/vld7wn/rwin/actions/runs/53126923219
+
+## CI run 53127222926 — main C compiler compatibility
+
+- Hardened Autoar 0.4.5 compiled and installed on Windows; 46/46 archive path checks passed.
+- Original Blueprint UI compilation advanced after UTF-8 fix; Windows C compile encountered BSD `uint` typedef unavailable under UCRT64.
+- Patch 0014 replaces all twelve uses of uint in the C source/header files with GLib guint (same underlying unsigned int). No functional or UI changes.
+- Ninja CI now collects all independent compiler failures instead of stopping at the first one.
+- https://github.com/vld7wn/rwin/actions/runs/53127222926

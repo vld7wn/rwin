@@ -27,6 +27,7 @@ PATCHES = (
     "0011-win32-recycle-bin.patch",
     "0012-win32-preferences-startup.patch",
     "0013-blueprint-utf8.patch",
+    "0014-glib-unsigned-types.patch",
 )
 EXPECTED_COMMIT = "e77b8eed669fa68aad6dc50d86e2f971fe591b67"
 EXPECTED_TREE = "1e3295f38644947223c54c4df55aed07494c8cc3"

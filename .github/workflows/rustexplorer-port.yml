@@ -87,7 +87,8 @@ jobs:
             -Dselinux=disabled -Dcloudproviders=disabled -Dextensions=false \
             -Dintrospection=false -Ddocs=false -Dtests=headless \
             --buildtype=debugoptimized --wrap-mode=nodownload
-          meson compile -C _rustexplorer-build
+          # Collect independent compiler errors in one CI run.
+          ninja -C _rustexplorer-build -k 0
           meson test -C _rustexplorer-build --print-errorlogs
       - name: Preserve build diagnostics
         if: always()

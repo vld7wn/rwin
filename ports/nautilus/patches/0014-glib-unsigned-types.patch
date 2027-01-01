@@ -1,0 +1,169 @@
+From 896895858736e81c1f8d078752007f379027cbf7 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 14:41:43 +0300
+Subject: [PATCH] Use portable GLib unsigned integer type
+
+---
+ src/nautilus-date-utilities.c            | 2 +-
+ src/nautilus-file.c                      | 2 +-
+ src/nautilus-grid-view-captions-dialog.c | 6 +++---
+ src/nautilus-grid-view.c                 | 2 +-
+ src/nautilus-properties.c                | 2 +-
+ src/nautilus-search-popover.c            | 2 +-
+ src/nautilus-shell-search-provider.c     | 2 +-
+ src/nautilus-thumbnails.c                | 2 +-
+ src/nautilus-ui-utilities.c              | 2 +-
+ src/nautilus-ui-utilities.h              | 2 +-
+ 10 files changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/src/nautilus-date-utilities.c b/src/nautilus-date-utilities.c
+index c9ec622..1f43e77 100644
+--- a/src/nautilus-date-utilities.c
++++ b/src/nautilus-date-utilities.c
+@@ -234,7 +234,7 @@ ensure_formatters (GTimeZone *new_tz)
+             {&datetime_detailed_24_hour_formatter, u"yMd, Hms", UDAT_PATTERN, UDAT_PATTERN},
+         };
+ 
+-        for (uint i = 0; i < G_N_ELEMENTS (formatter_setup); i++)
++        for (guint i = 0; i < G_N_ELEMENTS (formatter_setup); i++)
+         {
+             UChar buffer[128];
+             guint32 buffer_len;
+diff --git a/src/nautilus-file.c b/src/nautilus-file.c
+index 21c1c89..831f6d4 100644
+--- a/src/nautilus-file.c
++++ b/src/nautilus-file.c
+@@ -1970,7 +1970,7 @@ rename_file_chain (gpointer data,
+     }
+ 
+     /* Process the chain leading to this file */
+-    for (uint i = 0; i < len - 1; i++)
++    for (guint i = 0; i < len - 1; i++)
+     {
+         GFile *src = g_ptr_array_index (chain_files, i + 1);
+         GFile *target = g_ptr_array_index (chain_files, i);
+diff --git a/src/nautilus-grid-view-captions-dialog.c b/src/nautilus-grid-view-captions-dialog.c
+index e3b1ded..39d1184 100644
+--- a/src/nautilus-grid-view-captions-dialog.c
++++ b/src/nautilus-grid-view-captions-dialog.c
+@@ -73,7 +73,7 @@ captions_changed_callback (AdwComboRow *widget,
+     g_auto (GStrv) captions = NULL;
+     GPtrArray *combo_rows = user_data;
+ 
+-    for (uint i = 0; i < combo_rows->len; i++)
++    for (guint i = 0; i < combo_rows->len; i++)
+     {
+         GtkWidget *combo_row = g_ptr_array_index (combo_rows, i);
+         GObject *selected_column = adw_combo_row_get_selected_item (ADW_COMBO_ROW (combo_row));
+@@ -136,7 +136,7 @@ update_grid_captions_from_settings (GPtrArray *combo_rows)
+         return;
+     }
+ 
+-    for (uint i = 0, j = 0; i < combo_rows->len; i++)
++    for (guint i = 0, j = 0; i < combo_rows->len; i++)
+     {
+         const char *data;
+ 
+@@ -161,7 +161,7 @@ nautilus_preferences_dialog_setup_icon_caption_page (GPtrArray *combo_rows)
+     gboolean writable = g_settings_is_writable (nautilus_icon_view_preferences,
+                                                 NAUTILUS_PREFERENCES_ICON_VIEW_CAPTIONS);
+ 
+-    for (uint i = 0; i < combo_rows->len; i++)
++    for (guint i = 0; i < combo_rows->len; i++)
+     {
+         GtkWidget *combo_row = GTK_WIDGET (g_ptr_array_index (combo_rows, i));
+ 
+diff --git a/src/nautilus-grid-view.c b/src/nautilus-grid-view.c
+index b10bce1..50bc490 100644
+--- a/src/nautilus-grid-view.c
++++ b/src/nautilus-grid-view.c
+@@ -165,7 +165,7 @@ set_captions_from_preferences (NautilusGridView *self)
+                                  NAUTILUS_PREFERENCES_ICON_VIEW_CAPTIONS);
+ 
+     /* Set a celling on the number of captions depending on the zoom level. */
+-    n_captions_for_zoom_level = MIN ((uint) self->zoom_level + 1,
++    n_captions_for_zoom_level = MIN ((guint) self->zoom_level + 1,
+                                      G_N_ELEMENTS (self->caption_attributes));
+ 
+     /* Reset array to zeros beforehand, as we may not refill all elements. */
+diff --git a/src/nautilus-properties.c b/src/nautilus-properties.c
+index 0d34d0f..7f770b1 100644
+--- a/src/nautilus-properties.c
++++ b/src/nautilus-properties.c
+@@ -549,7 +549,7 @@ get_image_for_properties_widget (NautilusPropertiesWidget *self,
+                                  gboolean                 *is_stacked)
+ {
+     /* Show a limited number of icons */
+-    const uint max_icons = 5;
++    const guint max_icons = 5;
+     gint scale = gtk_widget_get_scale_factor (GTK_WIDGET (self));
+     NautilusFileIconFlags flags = NAUTILUS_FILE_ICON_FLAGS_USE_THUMBNAILS |
+                                   NAUTILUS_FILE_ICON_FLAGS_USE_MOUNT_ICON;
+diff --git a/src/nautilus-search-popover.c b/src/nautilus-search-popover.c
+index 4e41467..2ef0326 100644
+--- a/src/nautilus-search-popover.c
++++ b/src/nautilus-search-popover.c
+@@ -254,7 +254,7 @@ get_mime_types (NautilusSearchPopover *popover)
+     g_autoptr (GPtrArray) mimetypes = g_ptr_array_new_with_free_func (g_free);
+     g_autoptr (GPtrArray) mimetype_buttons = get_type_buttons (popover);
+ 
+-    for (uint i = 0; i < mimetype_buttons->len; i++)
++    for (guint i = 0; i < mimetype_buttons->len; i++)
+     {
+         GtkButton *button = mimetype_buttons->pdata[i];
+ 
+diff --git a/src/nautilus-shell-search-provider.c b/src/nautilus-shell-search-provider.c
+index 428b103..5718980 100644
+--- a/src/nautilus-shell-search-provider.c
++++ b/src/nautilus-shell-search-provider.c
+@@ -195,7 +195,7 @@ search_finished_cb (PendingSearch *search)
+ 
+     g_variant_builder_init (&builder, G_VARIANT_TYPE ("as"));
+ 
+-    for (uint i = 0; i < hits->len; i++)
++    for (guint i = 0; i < hits->len; i++)
+     {
+         hit = hits->pdata[i];
+         g_variant_builder_add (&builder, "s", nautilus_search_hit_get_uri (hit));
+diff --git a/src/nautilus-thumbnails.c b/src/nautilus-thumbnails.c
+index 8c954a0..c73527f 100644
+--- a/src/nautilus-thumbnails.c
++++ b/src/nautilus-thumbnails.c
+@@ -373,7 +373,7 @@ handle_cancelled_callbacks (NautilusThumbnailInfo *info)
+ static void
+ handle_callbacks_and_free (NautilusThumbnailInfo *info)
+ {
+-    for (uint i = 0; i < info->callbacks->len; i++)
++    for (guint i = 0; i < info->callbacks->len; i++)
+     {
+         ThumbnailCreationCallback *thumbnail_callback = info->callbacks->pdata[i];
+         ThumbnailCreationResult res = { .info = info, .callback = thumbnail_callback };
+diff --git a/src/nautilus-ui-utilities.c b/src/nautilus-ui-utilities.c
+index 34211d9..b45c725 100644
+--- a/src/nautilus-ui-utilities.c
++++ b/src/nautilus-ui-utilities.c
+@@ -1017,7 +1017,7 @@ draw_drag_count_badge (GdkPaintable *stacked_icons,
+ 
+ GdkPaintable *
+ nautilus_ui_draw_stacked_icons (GQueue    *icons,
+-                                uint       size,
++                                guint       size,
+                                 GtkWidget *widget,
+                                 guint      n_items)
+ {
+diff --git a/src/nautilus-ui-utilities.h b/src/nautilus-ui-utilities.h
+index 58c7c77..b81da13 100644
+--- a/src/nautilus-ui-utilities.h
++++ b/src/nautilus-ui-utilities.h
+@@ -63,7 +63,7 @@ void        nautilus_ui_draw_svg                    (GtkSnapshot           *snap
+                                                      GdkRGBA                color);
+ GdkPaintable *
+ nautilus_ui_draw_stacked_icons (GQueue    *icons,
+-                                uint       size,
++                                guint       size,
+                                 GtkWidget *widget,
+                                 guint      n_items);
+ 
+-- 
+2.56.1
+
