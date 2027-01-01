@@ -1,0 +1,403 @@
+diff --git a/data/org.gnome.nautilus.gschema.xml b/data/org.gnome.nautilus.gschema.xml
+index 3c14aa4..9bf6ff4 100644
+--- a/data/org.gnome.nautilus.gschema.xml
++++ b/data/org.gnome.nautilus.gschema.xml
+@@ -256,4 +256,13 @@
+       <description>A tuple containing the initial width and height of the file chooser window.</description>
+     </key>
+   </schema>
++  <!-- Windows port: local preference equivalents, not GNOME system settings. -->
++  <schema id="org.gnome.nautilus.win32.file-chooser" path="/org/gnome/nautilus/win32/file-chooser/">
++    <key name="show-hidden" type="b">
++      <default>false</default>
++    </key>
++    <key name="sort-directories-first" type="b">
++      <default>false</default>
++    </key>
++  </schema>
+ </schemalist>
+diff --git a/src/meson.build b/src/meson.build
+index 7c6ba69..7de6ad8 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -355,8 +355,13 @@ libnautilus_dep = declare_dependency(
+   sources: resources_header
+ )
+ 
++nautilus_executable_name = 'nautilus'
++if host_machine.system() == 'windows'
++  nautilus_executable_name = 'RustExplorer'
++endif
++
+ nautilus = executable(
+-  'nautilus',
++  nautilus_executable_name,
+   'nautilus-main.c',
+   dependencies: libnautilus_dep,
+   install: true
+diff --git a/src/nautilus-application.c b/src/nautilus-application.c
+index 362efea..977cdfd 100644
+--- a/src/nautilus-application.c
++++ b/src/nautilus-application.c
+@@ -1133,10 +1133,12 @@ nautilus_application_startup (GApplication *app)
+ 
+     nautilus_init_application_actions (self);
+ 
++#ifndef G_OS_WIN32
+     if (!g_test_initialized ())
+     {
+         maybe_migrate_gtk_filechooser_preferences ();
+     }
++#endif
+ 
+     g_signal_connect (self, "shutdown", G_CALLBACK (on_application_shutdown), NULL);
+ 
+@@ -1154,6 +1156,9 @@ nautilus_application_dbus_register (GApplication     *app,
+ {
+     NautilusApplication *self = NAUTILUS_APPLICATION (app);
+ 
++#ifdef G_OS_WIN32
++    return TRUE;
++#else
+     self->dbus_manager = nautilus_dbus_manager_new ();
+     if (!nautilus_dbus_manager_register (self->dbus_manager, connection, error))
+     {
+@@ -1183,6 +1188,7 @@ nautilus_application_dbus_register (GApplication     *app,
+     nautilus_previewer_setup ();
+ 
+     return TRUE;
++#endif
+ }
+ 
+ static void
+@@ -1218,7 +1224,9 @@ nautilus_application_dbus_unregister (GApplication    *app,
+         g_clear_object (&self->search_provider);
+     }
+ 
++#ifndef G_OS_WIN32
+     nautilus_previewer_teardown (connection);
++#endif
+ }
+ 
+ static void
+@@ -1279,6 +1287,11 @@ schedule_dbus_location_update (NautilusApplication *self)
+ {
+     static guint dbus_update_delay_ms = 100;
+ 
++    if (self->fdb_manager == NULL)
++    {
++        return;
++    }
++
+     /* Avoid updating too often by bundling multiple signals */
+     if (self->dbus_location_update_timeout_id == 0)
+     {
+diff --git a/src/nautilus-date-utilities.c b/src/nautilus-date-utilities.c
+index 9a57031..c9ec622 100644
+--- a/src/nautilus-date-utilities.c
++++ b/src/nautilus-date-utilities.c
+@@ -9,8 +9,13 @@
+ 
+ #include "nautilus-global-preferences.h"
+ 
+-#include <gdesktop-enums.h>
+ #include <glib.h>
++#ifdef G_OS_WIN32
++#include <windows.h>
++#include <glib/gwin32.h>
++#else
++#include <gdesktop-enums.h>
++#endif
+ #include <glib/gi18n.h>
+ #include <locale.h>
+ #include <time.h>
+@@ -24,8 +29,14 @@ static gboolean use_detailed_date_format;
+ static void
+ update_clock_format (void)
+ {
++#ifdef G_OS_WIN32
++    WCHAR format[2] = {0};
++    use_24_hour = GetLocaleInfoEx (LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME, format, 2) != 0 &&
++                  format[0] == L'1';
++#else
+     gint clock_format = g_settings_get_enum (gnome_interface_preferences, "clock-format");
+     use_24_hour = (clock_format == G_DESKTOP_CLOCK_FORMAT_24H);
++#endif
+ }
+ 
+ static void
+@@ -40,10 +51,12 @@ void
+ nautilus_date_setup_preferences (void)
+ {
+     update_clock_format ();
++#ifndef G_OS_WIN32
+     g_signal_connect_swapped (gnome_interface_preferences,
+                               "changed::clock-format",
+                               G_CALLBACK (update_clock_format),
+                               NULL);
++#endif
+ 
+     update_date_format ();
+     g_signal_connect_swapped (nautilus_preferences,
+@@ -119,7 +132,13 @@ ensure_icu_locale (void)
+     if (G_UNLIKELY (icu_locale == NULL))
+     {
+         UErrorCode status = U_ZERO_ERROR;
++#ifdef G_OS_WIN32
++        g_autofree char *windows_locale = g_win32_getlocale ();
++        g_autofree char *time_locale = posix_locale_to_icu (windows_locale != NULL ?
++                                                            windows_locale : "C");
++#else
+         g_autofree char *time_locale = posix_locale_to_icu (setlocale (LC_TIME, NULL));
++#endif
+         gchar buffer[64] = {0};
+         guint32 size = uloc_canonicalize (time_locale, buffer, G_N_ELEMENTS (buffer), &status);
+ 
+diff --git a/src/nautilus-files-view.c b/src/nautilus-files-view.c
+index eac094a..4d8b000 100644
+--- a/src/nautilus-files-view.c
++++ b/src/nautilus-files-view.c
+@@ -3321,8 +3321,10 @@ nautilus_files_view_dispose (GObject *object)
+                                           show_hidden_files_changed_callback, self);
+     g_signal_handlers_disconnect_by_func (nautilus_window_state,
+                                           nautilus_files_view_display_selection_info, self);
++#ifndef G_OS_WIN32
+     g_signal_handlers_disconnect_by_func (gnome_lockdown_preferences,
+                                           schedule_update_context_menus, self);
++#endif
+     g_signal_handlers_disconnect_by_func (nautilus_trash_monitor_get (),
+                                           nautilus_files_view_trash_state_changed_callback, self);
+ 
+@@ -7628,7 +7630,11 @@ nautilus_files_view_update_actions_state (NautilusFilesView *self)
+                                  !selection_contains_starred);
+     action = g_action_map_lookup_action (G_ACTION_MAP (view_action_group),
+                                          "preview-selection");
++#ifdef G_OS_WIN32
++    g_simple_action_set_enabled (G_SIMPLE_ACTION (action), FALSE);
++#else
+     g_simple_action_set_enabled (G_SIMPLE_ACTION (action), selection != NULL);
++#endif
+     action = g_action_map_lookup_action (G_ACTION_MAP (view_action_group),
+                                          "copy-current-location");
+     g_simple_action_set_enabled (G_SIMPLE_ACTION (action),
+@@ -9610,9 +9616,11 @@ nautilus_files_view_init (NautilusFilesView *self)
+     g_signal_connect_swapped (gtk_filechooser_preferences,
+                               "changed::" NAUTILUS_PREFERENCES_SHOW_HIDDEN_FILES,
+                               G_CALLBACK (show_hidden_files_changed_callback), self);
++#ifndef G_OS_WIN32
+     g_signal_connect_swapped (gnome_lockdown_preferences,
+                               "changed::" NAUTILUS_PREFERENCES_LOCKDOWN_COMMAND_LINE,
+                               G_CALLBACK (schedule_update_context_menus), self);
++#endif
+ 
+     self->in_destruction = FALSE;
+ 
+diff --git a/src/nautilus-global-preferences.c b/src/nautilus-global-preferences.c
+index eaf6401..0657c66 100644
+--- a/src/nautilus-global-preferences.c
++++ b/src/nautilus-global-preferences.c
+@@ -26,6 +26,11 @@
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-file.h"
+ #include <glib/gi18n.h>
++#ifdef G_OS_WIN32
++#define G_SETTINGS_ENABLE_BACKEND
++#include <gio/gsettingsbackend.h>
++#include <glib/gstdio.h>
++#endif
+ 
+ GSettings *nautilus_preferences;
+ GSettings *nautilus_compression_preferences;
+@@ -86,6 +91,22 @@ mouse_forward_button_changed (gpointer callback_data)
+     mouse_forward_button = new_forward_button;
+ }
+ 
++#ifdef G_OS_WIN32
++static GSettings *
++new_win32_settings (const char *id,
++                    GSettingsBackend *backend)
++{
++    GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++    g_autoptr (GSettingsSchema) schema = source != NULL ?
++                                        g_settings_schema_source_lookup (source, id, TRUE) : NULL;
++    if (schema == NULL)
++    {
++        g_error ("RustExplorer: required application schema is missing: %s", id);
++    }
++    return g_settings_new_full (schema, backend, NULL);
++}
++#endif
++
+ void
+ nautilus_global_preferences_init (void)
+ {
+@@ -98,6 +119,24 @@ nautilus_global_preferences_init (void)
+ 
+     initialized = TRUE;
+ 
++#ifdef G_OS_WIN32
++    /* Keep RustExplorer preferences separate from the registry and other
++     * GTK applications. The original Nautilus keys and defaults are retained. */
++    g_autofree char *dir = g_build_filename (g_get_user_config_dir (), "RustExplorer", NULL);
++    if (g_mkdir_with_parents (dir, 0700) != 0)
++    {
++        g_warning ("RustExplorer: cannot create user configuration directory");
++    }
++    g_autofree char *path = g_build_filename (dir, "settings.ini", NULL);
++    g_autoptr (GSettingsBackend) backend = g_keyfile_settings_backend_new (path, "/", "RustExplorer");
++    nautilus_preferences = new_win32_settings ("org.gnome.nautilus.preferences", backend);
++    nautilus_compression_preferences = new_win32_settings ("org.gnome.nautilus.compression", backend);
++    nautilus_window_state = new_win32_settings ("org.gnome.nautilus.window-state", backend);
++    nautilus_icon_view_preferences = new_win32_settings ("org.gnome.nautilus.icon-view", backend);
++    nautilus_list_view_preferences = new_win32_settings ("org.gnome.nautilus.list-view", backend);
++    gtk_filechooser_preferences = new_win32_settings ("org.gnome.nautilus.win32.file-chooser", backend);
++    /* GNOME desktop schemas and Tracker daemon are not available on Windows. */
++#else
+     nautilus_preferences = g_settings_new ("org.gnome.nautilus.preferences");
+     nautilus_compression_preferences = g_settings_new ("org.gnome.nautilus.compression");
+     nautilus_window_state = g_settings_new ("org.gnome.nautilus.window-state");
+@@ -117,6 +156,7 @@ nautilus_global_preferences_init (void)
+         gnome_user_share_preferences = g_settings_new_with_path (FILE_SHARING_SERVICE_SCHEMA_ID,
+                                                                  FILE_SHARING_SERVICE_PATH);
+     }
++#endif
+ 
+     g_signal_connect_swapped (nautilus_preferences,
+                               "changed::" NAUTILUS_PREFERENCES_MOUSE_BACK_BUTTON,
+diff --git a/src/nautilus-location-banner.c b/src/nautilus-location-banner.c
+index f56ef89..4e78817 100644
+--- a/src/nautilus-location-banner.c
++++ b/src/nautilus-location-banner.c
+@@ -93,7 +93,8 @@ on_trash_clear_clicked (AdwBanner *banner)
+ static gchar *
+ parse_old_files_age_preferences_value (void)
+ {
+-    guint old_files_age = g_settings_get_uint (gnome_privacy_preferences, "old-files-age");
++    guint old_files_age = gnome_privacy_preferences != NULL ?
++                          g_settings_get_uint (gnome_privacy_preferences, "old-files-age") : 0;
+ 
+     switch (old_files_age)
+     {
+@@ -178,7 +179,8 @@ get_mode_for_location (GFile *location)
+     }
+     else if (nautilus_file_is_in_trash (file))
+     {
+-        gboolean auto_emptied = g_settings_get_boolean (gnome_privacy_preferences, "remove-old-trash-files");
++        gboolean auto_emptied = gnome_privacy_preferences != NULL &&
++                                g_settings_get_boolean (gnome_privacy_preferences, "remove-old-trash-files");
+         return (auto_emptied ?
+                 NAUTILUS_LOCATION_BANNER_TRASH_AUTO_EMPTIED :
+                 NAUTILUS_LOCATION_BANNER_TRASH);
+@@ -205,7 +207,10 @@ set_mode (AdwBanner                  *banner,
+ 
+     /* Reset signal handlers. */
+     g_signal_handlers_disconnect_by_data (banner, &nautilus_location_banner_load);
+-    g_signal_handlers_disconnect_by_data (gnome_privacy_preferences, banner);
++    if (gnome_privacy_preferences != NULL)
++    {
++        g_signal_handlers_disconnect_by_data (gnome_privacy_preferences, banner);
++    }
+     g_signal_handlers_disconnect_by_data (nautilus_trash_monitor_get (), banner);
+     if (gnome_user_share_preferences != NULL)
+     {
+@@ -276,10 +281,13 @@ set_mode (AdwBanner                  *banner,
+                                      "trash-state-changed",
+                                      G_CALLBACK (update_trash_banner_visibility),
+                                      banner, G_CONNECT_SWAPPED);
+-            g_signal_connect_object (gnome_privacy_preferences,
+-                                     "changed::remove-old-trash-files",
+-                                     G_CALLBACK (on_remove_old_trash_files_changed),
+-                                     banner, G_CONNECT_DEFAULT);
++            if (gnome_privacy_preferences != NULL)
++            {
++                g_signal_connect_object (gnome_privacy_preferences,
++                                         "changed::remove-old-trash-files",
++                                         G_CALLBACK (on_remove_old_trash_files_changed),
++                                         banner, G_CONNECT_DEFAULT);
++            }
+         }
+         break;
+ 
+diff --git a/src/nautilus-main.c b/src/nautilus-main.c
+index 280c61d..f14db57 100644
+--- a/src/nautilus-main.c
++++ b/src/nautilus-main.c
+@@ -31,6 +31,9 @@
+ #include "nautilus-resources.h"
+ 
+ #include <glib/gi18n.h>
++#ifdef G_OS_WIN32
++#include <glib/gwin32.h>
++#endif
+ #include <gtk/gtk.h>
+ 
+ #include <errno.h>
+@@ -52,7 +55,25 @@ main (int   argc,
+     NautilusApplication *application;
+     /* Initialize gettext support */
+     setlocale (LC_ALL, "");
++#ifdef G_OS_WIN32
++    g_autofree char *prefix = g_win32_get_package_installation_directory_of_module (NULL);
++    g_autofree char *locale_dir = prefix != NULL ?
++                                  g_build_filename (prefix, "share", "locale", NULL) : NULL;
++    g_autofree char *schema_dir = prefix != NULL ?
++                                  g_build_filename (prefix, "share", "glib-2.0", "schemas", NULL) : NULL;
++    if (schema_dir != NULL)
++    {
++        g_autofree char *compiled = g_build_filename (schema_dir, "gschemas.compiled", NULL);
++        if (g_file_test (compiled, G_FILE_TEST_IS_REGULAR))
++        {
++            g_setenv ("GSETTINGS_SCHEMA_DIR", schema_dir, FALSE);
++        }
++    }
++    bindtextdomain (GETTEXT_PACKAGE, locale_dir != NULL &&
++                    g_file_test (locale_dir, G_FILE_TEST_IS_DIR) ? locale_dir : LOCALEDIR);
++#else
+     bindtextdomain (GETTEXT_PACKAGE, LOCALEDIR);
++#endif
+     bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
+     textdomain (GETTEXT_PACKAGE);
+ 
+diff --git a/src/nautilus-module.c b/src/nautilus-module.c
+index 125cc21..3ee2974 100644
+--- a/src/nautilus-module.c
++++ b/src/nautilus-module.c
+@@ -240,6 +240,10 @@ nautilus_module_teardown (void)
+ void
+ nautilus_module_setup (void)
+ {
++#ifdef G_OS_WIN32
++    /* No Linux extension DLLs or unknown external modules in the preview. */
++    return;
++#else
+     static gboolean initialized = FALSE;
+     const gchar *disable_plugins;
+ 
+@@ -256,6 +260,7 @@ nautilus_module_setup (void)
+ 
+         load_module_dir (NAUTILUS_EXTENSIONDIR);
+     }
++#endif
+ }
+ 
+ GList *
+diff --git a/src/nautilus-previewer.c b/src/nautilus-previewer.c
+index 8fbec73..d1ded07 100644
+--- a/src/nautilus-previewer.c
++++ b/src/nautilus-previewer.c
+@@ -532,6 +532,9 @@ nautilus_previewer_teardown (GDBusConnection *connection)
+ gboolean
+ nautilus_previewer_is_visible (void)
+ {
++#ifdef G_OS_WIN32
++    return FALSE;
++#else
+     if (!ensure_previewer_proxy ())
+     {
+         return FALSE;
+@@ -545,4 +548,5 @@ nautilus_previewer_is_visible (void)
+     }
+ 
+     return FALSE;
++#endif
+ }

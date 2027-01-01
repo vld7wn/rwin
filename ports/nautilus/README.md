@@ -1,4 +1,4 @@
-# RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.6)
+# RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.7)
 
 This is the actual GNOME Files codebase, not another file-manager UI.
 It is an **initial source/patch checkpoint**, not an executable or a Windows build.
@@ -7,7 +7,7 @@ It is an **initial source/patch checkpoint**, not an executable or a Windows bui
 
 - `upstream/` — untouched Nautilus 51.2. All 565 Git blobs match the upstream commit.
 - `upstream-manifest.json` — original file names, modes, lengths and blob SHA-1 hashes.
-- `patches/` — eleven ordered port patches (including the original three).
+- `patches/` — twelve ordered port patches (including the original three).
 - `tools/port.py` — offline verification, non-overwriting preparation and host test.
 - `tests/` — portable Windows filename and logical-drive model tests.
 - `LICENSE` — GNU GPL version 3 text copied from upstream.
@@ -75,3 +75,10 @@ Windows Recycle Bin state is queried in a low-priority worker and emptying
 uses the system Shell API with confirmation. Native list/restore of recycled
 items remains unfinished. No deletion test against a real Recycle Bin was run.
 Original gnome-autoar 0.4.5 is pinned for the CI build if no package is available.
+
+Checkpoint 0.7 makes Windows preferences application-local (GLib keyfile
+backend), drops required GNOME/Tracker session schemas, uses the native clock
+format and locale, and names the Windows build RustExplorer.exe. Original
+GSettings Nautilus keys and Linux behavior retained. The GNOME Sushi D-Bus
+preview and unsupported external extensions remain disabled on Windows.
+Strict GSettings schema validation passed; GUI startup remains unverified.

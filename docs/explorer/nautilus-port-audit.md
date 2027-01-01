@@ -1,5 +1,5 @@
 # RustExplorer: Windows-порт Nautilus 51.2
-Дата: 01.01.2027. Контрольная точка исходников 0.6, не исполняемый релиз.
+Дата: 01.01.2027. Контрольная точка исходников 0.7, не исполняемый релиз.
 
 ## Исходная база
 
@@ -238,3 +238,21 @@ upstream Meson options; Windows configure ещё не делался.
   .gitattributes prevents CRLF conversions for patches and shell scripts.
   Tested locally with core.autocrlf=true; all 11 patch files retain exact
   bytes. Next Windows run will verify the correction directly.
+
+## Контрольная точка 0.7 — старт приложения и настройки
+
+- Патч 0012: Windows GSettings использует собственный keyfile backend
+  RustExplorer/settings.ini в каталоге пользовательской конфигурации,
+  не Windows registry и не общие настройки GTK filechooser. Сохранены
+  оригинальные Nautilus schema IDs/keys; добавлены собственные два ключа
+  показа скрытых файлов и сортировки папок. Linux-схемы не подменены.
+- GNOME lockdown/interface/privacy и Tracker3 schema не требуются при
+  Win32 старте. Нативный пользовательский LOCALE_ITIME и locale GLib
+  вместо gdesktop-enums.h. Автоочистка корзины не приписывается приложению.
+- Windows exe называется RustExplorer.exe; каталог локализации и schema
+  могут определяться относительно установленного exe (bin/share layout).
+  GNOME D-Bus регистраторы, Sushi preview и сторонние расширения не
+  подключаются на Windows в этом предварительном порте.
+- Проверен XML: glib-compile-schemas --strict --dry-run, без ошибок.
+  12 патчей чисто применяются, 319/319 переносимых проверок прошли.
+  Win32 runtime, русская локализация запущенного окна и GUI не проверены.
