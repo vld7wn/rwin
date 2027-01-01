@@ -155,3 +155,9 @@ Patch 0026 refuses to infer hidden extensions from display/edit names, adds
 monitor event tests for the exact fixtures, and adds a separate GUI trash smoke.
 Patch 0026 verification is pending; file opening inside the bin, selected
 permanent deletion, and exact undo are intentionally not yet enabled.
+
+Patch 0027 adds an experimental native IFileOperation progress sink to capture
+Windows' actual returned recycled item at the operation boundary and verify
+its opaque token in the actual Recycle Bin. Test: two generations from the
+same original path, restored by distinct identities with intact bytes.
+Not yet connected to the application or Undo/Redo; Windows CI pending.

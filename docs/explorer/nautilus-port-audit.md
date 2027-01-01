@@ -451,3 +451,8 @@ upstream Meson options; Windows configure ещё не делался.
 
 - CI 53191719265 completed 318 Windows build tasks, 18/18 displayless suites (including the native recycle fixture suite), 10/10 bookmark repeats. Russian normal-directory window responded in 828 ms and closed with exit 0. Original testlog was overwritten by the repeated bookmark run; the full per-case log will be retained from patch 0026 onward.
 - Patch 0026 forbids inferring missing extensions; an absent or ambiguous typed filename cannot restore. It adds same-name double-extension Unicode fixtures and monitor creation/removal checks, and preserves full first-run test logs. Workflow explicitly fails if the native fixture is skipped, separately opens original trash GUI in Russian and captures the actual window. Native verification pending.
+
+## Exact recycle operation-boundary capture — patch 0027
+
+- Patch 0027 uses IFileOperation with explicit recycle intent, native permanent-delete warning, and a per-item progress sink. PreDelete rejects callbacks without recycle intent or for a different object; PostDelete captures the actual item provided by the Shell. Verify its typed original path and token in a fresh native snapshot; no path/time guess or permanent-delete retry. Failure after the Shell begins may still have changed the filesystem, so this is not yet connected to UI.
+- Guarded native CI test creates two generations of an identical Unicode path, requires distinct captured identities, restores the second first, protects the occupied destination, then restores the first and verifies original contents. No user files. CI pending.

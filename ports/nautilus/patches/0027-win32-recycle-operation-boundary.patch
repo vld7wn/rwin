@@ -1,0 +1,344 @@
+From bdddbcf018cc827596353a35aff530713ffa1630 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 23:10:30 +0300
+Subject: [PATCH] Capture exact Recycle Bin item at the native file operation
+ boundary
+
+---
+ src/nautilus-win32-trash.c                | 235 ++++++++++++++++++++++
+ src/nautilus-win32-trash.h                |   7 +
+ test/displayless/test-win32-recycle-bin.c |  52 +++++
+ 3 files changed, 294 insertions(+)
+
+diff --git a/src/nautilus-win32-trash.c b/src/nautilus-win32-trash.c
+index a996b08..51c77de 100644
+--- a/src/nautilus-win32-trash.c
++++ b/src/nautilus-win32-trash.c
+@@ -471,4 +471,239 @@ done:
+     CoUninitialize ();
+     return ok;
+ }
++
++/* IFileOperation supplies the actual newly created Recycle Bin IShellItem
++ * through its per-item progress sink. Do not recover Undo identity by looking
++ * for the newest item with the same original filename. */
++typedef struct
++{
++    IFileOperationProgressSink iface;
++    LONG refs;
++    GCancellable *cancellable;
++    IShellItem *source;
++    IShellItem *recycled;
++    HRESULT delete_result;
++    guint post_count;
++} RecycleSink;
++
++static HRESULT STDMETHODCALLTYPE
++sink_query (IFileOperationProgressSink *iface, REFIID iid, void **out)
++{
++    if (out == NULL)
++    {
++        return E_POINTER;
++    }
++    *out = NULL;
++    if (IsEqualIID (iid, &IID_IUnknown) || IsEqualIID (iid, &IID_IFileOperationProgressSink))
++    {
++        *out = iface;
++        IFileOperationProgressSink_AddRef (iface);
++        return S_OK;
++    }
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE
++sink_addref (IFileOperationProgressSink *iface)
++{
++    return (ULONG) InterlockedIncrement (&((RecycleSink *) iface)->refs);
++}
++
++static ULONG STDMETHODCALLTYPE
++sink_release (IFileOperationProgressSink *iface)
++{
++    RecycleSink *sink = (RecycleSink *) iface;
++    LONG refs = InterlockedDecrement (&sink->refs);
++    if (refs == 0)
++    {
++        if (sink->source != NULL) IShellItem_Release (sink->source);
++        if (sink->recycled != NULL) IShellItem_Release (sink->recycled);
++        g_clear_object (&sink->cancellable);
++        g_free (sink);
++    }
++    return (ULONG) refs;
++}
++
++static HRESULT STDMETHODCALLTYPE
++sink_start (IFileOperationProgressSink *iface)
++{
++    return g_cancellable_is_cancelled (((RecycleSink *) iface)->cancellable) ?
++           HRESULT_FROM_WIN32 (ERROR_CANCELLED) : S_OK;
++}
++static HRESULT STDMETHODCALLTYPE sink_finish (IFileOperationProgressSink *i, HRESULT hr) { return S_OK; }
++static HRESULT STDMETHODCALLTYPE sink_pre_rename (IFileOperationProgressSink *i, DWORD f, IShellItem *s, LPCWSTR n) { return E_UNEXPECTED; }
++static HRESULT STDMETHODCALLTYPE sink_post_rename (IFileOperationProgressSink *i, DWORD f, IShellItem *s, LPCWSTR n, HRESULT hr, IShellItem *r) { return E_UNEXPECTED; }
++static HRESULT STDMETHODCALLTYPE sink_pre_move (IFileOperationProgressSink *i, DWORD f, IShellItem *s, IShellItem *d, LPCWSTR n) { return E_UNEXPECTED; }
++static HRESULT STDMETHODCALLTYPE sink_post_move (IFileOperationProgressSink *i, DWORD f, IShellItem *s, IShellItem *d, LPCWSTR n, HRESULT hr, IShellItem *r) { return E_UNEXPECTED; }
++static HRESULT STDMETHODCALLTYPE sink_pre_copy (IFileOperationProgressSink *i, DWORD f, IShellItem *s, IShellItem *d, LPCWSTR n) { return E_UNEXPECTED; }
++static HRESULT STDMETHODCALLTYPE sink_post_copy (IFileOperationProgressSink *i, DWORD f, IShellItem *s, IShellItem *d, LPCWSTR n, HRESULT hr, IShellItem *r) { return E_UNEXPECTED; }
++
++static HRESULT STDMETHODCALLTYPE
++sink_pre_delete (IFileOperationProgressSink *iface, DWORD flags, IShellItem *source)
++{
++    RecycleSink *sink = (RecycleSink *) iface;
++    if (g_cancellable_is_cancelled (sink->cancellable))
++    {
++        return HRESULT_FROM_WIN32 (ERROR_CANCELLED);
++    }
++    /* Reject a callback without recycling intent or for a different object.
++     * This is a conservative guard, not a guarantee of recyclable capacity.
++     * Native permanent-deletion warnings are never suppressed. */
++    int order = 0;
++    if (!(flags & TSF_DELETE_RECYCLE_IF_POSSIBLE) || source == NULL ||
++        FAILED (IShellItem_Compare (sink->source, source, SICHINT_CANONICAL, &order)) ||
++        order != 0)
++    {
++        return E_ABORT;
++    }
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE
++sink_post_delete (IFileOperationProgressSink *iface, DWORD flags, IShellItem *source,
++                  HRESULT result, IShellItem *recycled)
++{
++    RecycleSink *sink = (RecycleSink *) iface;
++    sink->post_count++;
++    sink->delete_result = result;
++    if (sink->post_count != 1 || FAILED (result) || recycled == NULL)
++    {
++        return FAILED (result) ? result : E_FAIL;
++    }
++    IShellItem_AddRef (recycled);
++    sink->recycled = recycled;
++    return S_OK;
++}
++static HRESULT STDMETHODCALLTYPE sink_pre_new (IFileOperationProgressSink *i, DWORD f, IShellItem *d, LPCWSTR n) { return E_UNEXPECTED; }
++static HRESULT STDMETHODCALLTYPE sink_post_new (IFileOperationProgressSink *i, DWORD f, IShellItem *d, LPCWSTR n, LPCWSTR t, DWORD a, HRESULT hr, IShellItem *r) { return E_UNEXPECTED; }
++static HRESULT STDMETHODCALLTYPE sink_progress (IFileOperationProgressSink *i, UINT total, UINT done) { return S_OK; }
++static HRESULT STDMETHODCALLTYPE sink_reset (IFileOperationProgressSink *i) { return S_OK; }
++static HRESULT STDMETHODCALLTYPE sink_pause (IFileOperationProgressSink *i) { return S_OK; }
++static HRESULT STDMETHODCALLTYPE sink_resume (IFileOperationProgressSink *i) { return S_OK; }
++
++static IFileOperationProgressSinkVtbl recycle_sink_vtable = {
++    sink_query, sink_addref, sink_release,
++    sink_start, sink_finish, sink_pre_rename, sink_post_rename,
++    sink_pre_move, sink_post_move, sink_pre_copy, sink_post_copy,
++    sink_pre_delete, sink_post_delete, sink_pre_new, sink_post_new,
++    sink_progress, sink_reset, sink_pause, sink_resume
++};
++
++char *
++nautilus_win32_trash_recycle_capture (GFile *source, GCancellable *cancellable, GError **error)
++{
++    if (g_cancellable_set_error_if_cancelled (cancellable, error))
++    {
++        return NULL;
++    }
++    g_autofree char *path = g_file_get_path (source);
++    g_autoptr (GFile) parent = g_file_get_parent (source);
++    if (path == NULL || parent == NULL || !g_path_is_absolute (path))
++    {
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                             "Only absolute native paths can be sent to Windows Recycle Bin");
++        return NULL;
++    }
++    g_autofree gunichar2 *wide = g_utf8_to_utf16 (path, -1, NULL, NULL, error);
++    if (wide == NULL)
++    {
++        return NULL;
++    }
++    HRESULT hr = CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
++    if (FAILED (hr))
++    {
++        shell_error (error, "Initialize native recycling apartment", hr);
++        return NULL;
++    }
++    IFileOperation *operation = NULL;
++    RecycleSink *sink = g_new0 (RecycleSink, 1);
++    sink->iface.lpVtbl = &recycle_sink_vtable;
++    sink->refs = 1;
++    sink->delete_result = E_PENDING;
++    sink->cancellable = cancellable != NULL ? g_object_ref (cancellable) : g_cancellable_new ();
++    char *token = NULL;
++    BOOL aborted = FALSE;
++    hr = SHCreateItemFromParsingName ((PCWSTR) wide, NULL, &IID_IShellItem, (void **) &sink->source);
++    if (SUCCEEDED (hr))
++    {
++        hr = CoCreateInstance (&CLSID_FileOperation, NULL, CLSCTX_INPROC_SERVER,
++                               &IID_IFileOperation, (void **) &operation);
++    }
++    if (SUCCEEDED (hr))
++    {
++        /* Explicit Recycle Bin intent and permanent-delete warning. No flags
++         * disabling confirm/error dialogs and no request for elevation. */
++        hr = IFileOperation_SetOperationFlags (operation,
++                                               FOFX_RECYCLEONDELETE | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING);
++    }
++    if (SUCCEEDED (hr))
++    {
++        hr = IFileOperation_DeleteItem (operation, sink->source, &sink->iface);
++    }
++    if (SUCCEEDED (hr))
++    {
++        hr = IFileOperation_PerformOperations (operation);
++    }
++    if (SUCCEEDED (hr))
++    {
++        hr = IFileOperation_GetAnyOperationsAborted (operation, &aborted);
++    }
++    if (g_strcmp0 (g_getenv ("GITHUB_ACTIONS"), "true") == 0 &&
++        g_strcmp0 (g_getenv ("RUSTEXPLORER_TEST_RECYCLE"), "1") == 0 &&
++        strstr (path, "RustExplorerRecycleTest-capture-") != NULL)
++    {
++        g_test_message ("Capture callback: HRESULT=%08lx aborted=%d post_count=%u delete_result=%08lx native_item=%d",
++                        (unsigned long) (guint32) hr, (int) aborted, sink->post_count,
++                        (unsigned long) (guint32) sink->delete_result, sink->recycled != NULL);
++    }
++    if (FAILED (hr) || aborted || sink->post_count != 1 || FAILED (sink->delete_result) || sink->recycled == NULL)
++    {
++        shell_error (error, "Windows did not confirm recycling the exact object",
++                     FAILED (hr) ? hr : aborted ? HRESULT_FROM_WIN32 (ERROR_CANCELLED) :
++                     FAILED (sink->delete_result) ? sink->delete_result : E_FAIL);
++        goto done;
++    }
++    {
++        g_autoptr (NautilusWin32TrashItem) item = read_item (sink->recycled, error);
++        if (item == NULL)
++        {
++            goto done;
++        }
++        g_autoptr (GFile) original = item->original_path != NULL ? g_file_new_for_path (item->original_path) : NULL;
++        if (original == NULL || !g_file_equal (source, original) || item->deleted_unix <= 0 ||
++            g_file_query_exists (source, NULL))
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                                 "Windows recycled an object but its exact original identity could not be verified");
++            goto done;
++        }
++        for (guint attempt = 0; attempt < 30 && token == NULL; attempt++)
++        {
++            g_autoptr (GPtrArray) items = nautilus_win32_trash_list (NULL, NULL);
++            for (guint i = 0; items != NULL && i < items->len; i++)
++            {
++                NautilusWin32TrashItem *actual = g_ptr_array_index (items, i);
++                if (g_str_equal (item->id, actual->id))
++                {
++                    token = g_strdup (item->id);
++                    break;
++                }
++            }
++            if (token == NULL)
++            {
++                g_usleep (100 * 1000);
++            }
++        }
++        if (token == NULL)
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                                 "Returned object could not be confirmed in the native Recycle Bin");
++        }
++    }
++done:
++    if (operation != NULL) IFileOperation_Release (operation);
++    IFileOperationProgressSink_Release (&sink->iface);
++    CoUninitialize ();
++    return token;
++}
+ #endif
+diff --git a/src/nautilus-win32-trash.h b/src/nautilus-win32-trash.h
+index 29f1548..79fb236 100644
+--- a/src/nautilus-win32-trash.h
++++ b/src/nautilus-win32-trash.h
+@@ -28,4 +28,11 @@ GPtrArray *nautilus_win32_trash_list (GCancellable *cancellable, GError **error)
+  * suppresses Shell collision confirmation, does not move $R/$I files. */
+ gboolean nautilus_win32_trash_restore (const char *id, GCancellable *cancellable,
+                                        GError **error);
++/* Experimental operation-boundary capture: asks the Windows Shell to recycle
++ * one native file and returns the exact verified token from PostDeleteItem.
++ * A failure after the Shell begins may still have changed the filesystem;
++ * callers must never retry by permanently deleting. Not yet wired to UI. */
++char *nautilus_win32_trash_recycle_capture (GFile *source,
++                                           GCancellable *cancellable,
++                                           GError **error);
+ #endif
+diff --git a/test/displayless/test-win32-recycle-bin.c b/test/displayless/test-win32-recycle-bin.c
+index 0a7e0f3..089088e 100644
+--- a/test/displayless/test-win32-recycle-bin.c
++++ b/test/displayless/test-win32-recycle-bin.c
+@@ -259,6 +259,57 @@ test_recycle_restore (void)
+     }
+ }
+ 
++static void
++test_operation_boundary_capture (void)
++{
++    if (g_strcmp0 (g_getenv ("GITHUB_ACTIONS"), "true") != 0 ||
++        g_strcmp0 (g_getenv ("RUSTEXPLORER_TEST_RECYCLE"), "1") != 0)
++    {
++        g_test_skip ("Exact native recycling capture is restricted to explicit disposable Windows CI");
++        return;
++    }
++    g_autoptr (GError) error = NULL;
++    g_autofree char *nonce = g_uuid_string_random ();
++    g_autofree char *root_name = g_strconcat ("RustExplorerRecycleTest-capture-", nonce, NULL);
++    g_autoptr (GFile) root = g_file_new_build_filename (g_get_home_dir (), root_name, NULL);
++    g_autoptr (GFile) file = g_file_get_child (root, "Тест-данные.β.txt.txt");
++    g_assert_true (g_file_make_directory (root, NULL, &error));
++    g_assert_no_error (error);
++
++    /* Two deleted generations from literally the same original path. No
++     * timestamp comparison or same-path search can safely choose between them. */
++    write_fixture (file, "first generation");
++    g_autofree char *first = nautilus_win32_trash_recycle_capture (file, NULL, &error);
++    g_assert_no_error (error);
++    g_assert_nonnull (first);
++    g_assert_false (g_file_query_exists (file, NULL));
++    write_fixture (file, "second generation");
++    g_autofree char *second = nautilus_win32_trash_recycle_capture (file, NULL, &error);
++    g_assert_no_error (error);
++    g_assert_nonnull (second);
++    g_assert_cmpstr (first, !=, second);
++    g_assert_false (g_file_query_exists (file, NULL));
++
++    g_assert_true (nautilus_win32_trash_restore (second, NULL, &error));
++    g_assert_no_error (error);
++    check_fixture (file, "second generation");
++    g_assert_false (nautilus_win32_trash_restore (first, NULL, &error));
++    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
++    g_clear_error (&error);
++    check_fixture (file, "second generation");
++    g_assert_true (g_file_delete (file, NULL, &error));
++    g_assert_no_error (error);
++    g_assert_true (nautilus_win32_trash_restore (first, NULL, &error));
++    g_assert_no_error (error);
++    check_fixture (file, "first generation");
++    g_test_message ("Native operation boundary returned exact distinct tokens for two generations at the same path");
++
++    g_assert_true (g_file_delete (file, NULL, &error));
++    g_assert_no_error (error);
++    g_assert_true (g_file_delete (root, NULL, &error));
++    g_assert_no_error (error);
++}
++
+ static void
+ test_virtual_root (void)
+ {
+@@ -310,5 +361,6 @@ main (int argc, char **argv)
+     g_test_add_func ("/win32/recycle/invalid-cancelled", test_reject_invalid);
+     g_test_add_func ("/win32/recycle/virtual-root", test_virtual_root);
+     g_test_add_func ("/win32/recycle/restore-fixture", test_recycle_restore);
++    g_test_add_func ("/win32/recycle/operation-boundary", test_operation_boundary_capture);
+     return g_test_run ();
+ }
+-- 
+2.56.1
+
