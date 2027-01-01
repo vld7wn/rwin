@@ -1,5 +1,5 @@
 # RustExplorer: Windows-порт Nautilus 51.2
-Дата: 01.01.2027. Контрольная точка исходников 0.5, не исполняемый релиз.
+Дата: 01.01.2027. Контрольная точка исходников 0.6, не исполняемый релиз.
 
 ## Исходная база
 
@@ -205,3 +205,25 @@ upstream Meson options; Windows configure ещё не делался.
 - Все 10 патчей применяются с нуля, 319/319 прежних тестов прошли.
   Нативный COM код ещё не компилировался.
 - https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishellitemimagefactory-getimage
+
+## Контрольная точка 0.6 — корзина и сборка Autoar
+
+- Патч 0011: Windows не компилирует POSIX openat/unlinkat-обход
+  freedesktop .Trash при извлечении диска. Никаких операций по предполагаемым
+  путям .Trash или $Recycle.Bin на Windows не выполняется.
+- Запрос состояния корзины через SHQueryRecycleBinW в GTask раз в 5 секунд,
+  один запрос одновременно и сохранение последнего состояния при ошибке.
+  SHEmptyRecycleBinW после прежнего подтверждения; иначе оставляется
+  нативное подтверждение. Отмена/ошибка не считаются успехом. Не проводилось
+  реальное удаление. Оригинальный GIO trash остаётся для перемещения
+  отдельного файла в корзину. Отдельный Windows backend списка/восстановления
+  элементов корзины и Undo Trash ещё не реализован.
+- CI: скрипт исходной LGPL-библиотеки gnome-autoar 0.4.5 (динамическая
+  линковка), если пакет отсутствует. Официальный tar.xz закреплён SHA-256
+  838c5306fc38bfaa2f23abe24262f4bf15771e3303fb5dcb74f5b9c7a615dabe.
+  libarchive из UCRT64. Штатные Autoar API и UI Nautilus сохранены.
+  Windows-сборка библиотеки и безопасная обработка архивов не подтверждены.
+- 11 патчей применяются с нуля, 319/319 прежних тестов прошли.
+- https://download.gnome.org/sources/gnome-autoar/0.4/gnome-autoar-0.4.5.sha256sum
+- https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shqueryrecyclebinw
+- https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shemptyrecyclebinw

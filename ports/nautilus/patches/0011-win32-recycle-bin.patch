@@ -1,0 +1,285 @@
+diff --git a/src/nautilus-file-operations.c b/src/nautilus-file-operations.c
+index ba6a967..a55a2a9 100644
+--- a/src/nautilus-file-operations.c
++++ b/src/nautilus-file-operations.c
+@@ -30,8 +30,11 @@
+ #include <unistd.h>
+ #include <sys/types.h>
+ #include <sys/stat.h>
++#include <glib.h>
++#ifndef G_OS_WIN32
+ #include <dirent.h>
+ #include <fcntl.h>
++#endif
+ #include <stdlib.h>
+ 
+ #include "nautilus-file-operations.h"
+@@ -47,7 +50,9 @@
+ #include <gtk/gtk.h>
+ #include <gio/gio.h>
+ #include <glib.h>
++#ifndef G_OS_WIN32
+ #include <glib-unix.h>
++#endif
+ 
+ #include "nautilus-dialog-utilities.h"
+ #include "nautilus-error-reporting.h"
+@@ -61,6 +66,7 @@
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-filename-utilities.h"
+ #include "nautilus-operations-ui-manager.h"
++#include "nautilus-platform.h"
+ #include "nautilus-scheme.h"
+ #include "nautilus-tag-manager.h"
+ #include "nautilus-trash-monitor.h"
+@@ -2207,6 +2213,11 @@ do_unmount (UnmountData *data)
+ static GList *
+ get_trash_dirs_for_mount (GMount *mount)
+ {
++#ifdef G_OS_WIN32
++    /* Windows Recycle Bin is not a freedesktop .Trash directory. Never
++     * traverse or delete guessed paths on a mounted drive. */
++    return NULL;
++#else
+     GFile *root;
+     GFile *trash;
+     char *relpath;
+@@ -2244,8 +2255,10 @@ get_trash_dirs_for_mount (GMount *mount)
+     g_object_unref (root);
+ 
+     return list;
++#endif
+ }
+ 
++#ifndef G_OS_WIN32
+ static void
+ close_fd (gpointer data)
+ {
+@@ -2317,6 +2330,8 @@ open_trash_dirs_at_mount_root (const char *root_path)
+     return fds;
+ }
+ 
++#endif
++
+ static char *
+ get_native_root_path (GMount *mount)
+ {
+@@ -2330,6 +2345,7 @@ get_native_root_path (GMount *mount)
+     return g_file_get_path (root);
+ }
+ 
++#ifndef G_OS_WIN32
+ static void
+ rm_rf_at (CommonJob  *job,
+           int         parent_fd,
+@@ -2369,6 +2385,8 @@ rm_rf_at (CommonJob  *job,
+     }
+ }
+ 
++#endif
++
+ static AdwDialog *
+ create_empty_trash_prompt (UnmountData *data)
+ {
+@@ -7519,6 +7537,17 @@ empty_trash_thread_func (GTask        *task,
+     {
+         confirmed = TRUE;
+     }
++#ifdef G_OS_WIN32
++    if (!confirmed || job_aborted (common))
++    {
++        abort_job (common);
++        return;
++    }
++    if (!nautilus_platform_empty_recycle_bin (job->mount_root_path, job->should_confirm))
++    {
++        abort_job (common);
++    }
++#else
+     if (confirmed && job->mount_root_path != NULL)
+     {
+         g_autoptr (GArray) fds = open_trash_dirs_at_mount_root (job->mount_root_path);
+@@ -7544,6 +7573,7 @@ empty_trash_thread_func (GTask        *task,
+             delete_trash_file (common, l->data, FALSE, TRUE);
+         }
+     }
++#endif
+ }
+ 
+ void
+diff --git a/src/nautilus-platform.c b/src/nautilus-platform.c
+index c890b15..cbfe26c 100644
+--- a/src/nautilus-platform.c
++++ b/src/nautilus-platform.c
+@@ -7,6 +7,7 @@
+ #ifdef G_OS_WIN32
+ #include <windows.h>
+ #include <shlobj.h>
++#include <shellapi.h>
+ #include <knownfolders.h>
+ #include <objbase.h>
+ 
+@@ -111,6 +112,58 @@ nautilus_platform_show_file_properties (GFile *file)
+     return SHObjectProperties (NULL, SHOP_FILEPATH, (PCWSTR) wide, NULL);
+ }
+ 
++gboolean
++nautilus_platform_query_recycle_bin (gboolean *empty)
++{
++    SHQUERYRBINFO info = {0};
++    info.cbSize = sizeof info;
++    HRESULT initialized = CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
++    if (FAILED (initialized))
++    {
++        return FALSE;
++    }
++    HRESULT result = SHQueryRecycleBinW (NULL, &info);
++    CoUninitialize ();
++    if (FAILED (result))
++    {
++        return FALSE;
++    }
++    *empty = info.i64NumItems == 0;
++    return TRUE;
++}
++
++gboolean
++nautilus_platform_empty_recycle_bin (const char *drive_root,
++                                     gboolean already_confirmed)
++{
++    /* A failed scoped conversion must never turn into an all-drives call. */
++    g_autofree gunichar2 *wide = NULL;
++    if (drive_root != NULL)
++    {
++        /* Only an explicit drive root is accepted, not a folder or UNC. */
++        const char *p = drive_root;
++        if (!g_ascii_isalpha (p[0]) || p[1] != ':' ||
++            (p[2] != '\\' && p[2] != '/') || p[3] != '\0')
++        {
++            return FALSE;
++        }
++        wide = g_utf8_to_utf16 (drive_root, -1, NULL, NULL, NULL);
++        if (wide == NULL)
++        {
++            return FALSE;
++        }
++    }
++    DWORD flags = already_confirmed ? SHERB_NOCONFIRMATION : 0;
++    HRESULT initialized = CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
++    if (FAILED (initialized))
++    {
++        return FALSE;
++    }
++    HRESULT result = SHEmptyRecycleBinW (NULL, (PCWSTR) wide, flags);
++    CoUninitialize ();
++    return result == S_OK;
++}
++
+ #else
+ 
+ const char *
+diff --git a/src/nautilus-platform.h b/src/nautilus-platform.h
+index 106bf31..50363b1 100644
+--- a/src/nautilus-platform.h
++++ b/src/nautilus-platform.h
+@@ -18,4 +18,11 @@ guint32 nautilus_platform_get_logical_drive_mask (void);
+ 
+ /* Invoke the Windows property sheet; Windows itself handles security. */
+ gboolean nautilus_platform_show_file_properties (GFile *file);
++
++/* Query the Shell-managed recycle bin; output is unchanged on failure. */
++gboolean nautilus_platform_query_recycle_bin (gboolean *empty);
++/* NULL drive_root is the complete Recycle Bin. If already_confirmed is
++ * false, the native Shell confirmation must not be suppressed. */
++gboolean nautilus_platform_empty_recycle_bin (const char *drive_root,
++                                             gboolean already_confirmed);
+ #endif
+diff --git a/src/nautilus-trash-monitor.c b/src/nautilus-trash-monitor.c
+index 903283f..3efa78d 100644
+--- a/src/nautilus-trash-monitor.c
++++ b/src/nautilus-trash-monitor.c
+@@ -22,6 +22,7 @@
+ #include "nautilus-trash-monitor.h"
+ 
+ #include "nautilus-scheme.h"
++#include "nautilus-platform.h"
+ 
+ #define UPDATE_RATE_SECONDS 1
+ 
+@@ -105,6 +106,50 @@ update_empty_info (NautilusTrashMonitor *trash_monitor,
+                    trash_monitor->empty);
+ }
+ 
++#ifdef G_OS_WIN32
++/* Poll the Shell on a worker; keep the last known state if the query fails.
++ * Only one query may be active, even if a removable drive is slow. */
++static void
++win32_trash_query (GTask *task, gpointer object, gpointer data, GCancellable *cancellable)
++{
++    gboolean empty = TRUE;
++    if (nautilus_platform_query_recycle_bin (&empty))
++    {
++        g_task_return_int (task, empty);
++    }
++    else
++    {
++        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, "Recycle Bin query failed");
++    }
++}
++
++static void
++win32_trash_query_done (GObject *object, GAsyncResult *result, gpointer data)
++{
++    NautilusTrashMonitor *monitor = NAUTILUS_TRASH_MONITOR (object);
++    g_autoptr (GError) error = NULL;
++    gssize empty = g_task_propagate_int (G_TASK (result), &error);
++    monitor->pending = FALSE;
++    if (error == NULL)
++    {
++        update_empty_info (monitor, empty != 0);
++    }
++}
++
++static gboolean
++win32_trash_poll (gpointer data)
++{
++    NautilusTrashMonitor *monitor = data;
++    if (!monitor->pending)
++    {
++        monitor->pending = TRUE;
++        g_autoptr (GTask) task = g_task_new (monitor, NULL, win32_trash_query_done, NULL);
++        g_task_set_priority (task, G_PRIORITY_LOW);
++        g_task_run_in_thread (task, win32_trash_query);
++    }
++    return G_SOURCE_CONTINUE;
++}
++#else
+ /* Use G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT since we only want to know whether the
+  * trash is empty or not, not access its children. This is available for the
+  * trash backend since it uses a cache. In this way we prevent flooding the
+@@ -191,9 +236,17 @@ file_changed (GFileMonitor      *monitor,
+     schedule_update_info (trash_monitor);
+ }
+ 
++#endif
++
+ static void
+ nautilus_trash_monitor_init (NautilusTrashMonitor *trash_monitor)
+ {
++#ifdef G_OS_WIN32
++    trash_monitor->empty = TRUE;
++    trash_monitor->pending = FALSE;
++    trash_monitor->timeout_id = g_timeout_add_seconds (5, win32_trash_poll, trash_monitor);
++    win32_trash_poll (trash_monitor);
++#else
+     GFile *location;
+ 
+     trash_monitor->empty = TRUE;
+@@ -210,6 +263,7 @@ nautilus_trash_monitor_init (NautilusTrashMonitor *trash_monitor)
+     g_object_unref (location);
+ 
+     schedule_update_info (trash_monitor);
++#endif
+ }
+ 
+ NautilusTrashMonitor *

@@ -45,7 +45,9 @@ jobs:
           update: true
           install: >-
             git
+            curl
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-libarchive
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-meson
             mingw-w64-ucrt-x86_64-ninja
@@ -79,6 +81,7 @@ jobs:
               pacman -S --needed --noconfirm "$candidate"
             fi
           done
+          bash ports/nautilus/tools/build-autoar-ucrt64.sh _rustexplorer-autoar
           for dep in glib-2.0 gio-2.0 gmodule-no-export-2.0 gtk4 libadwaita-1 glycin-2 glycin-gtk4-2 gnome-autoar-0 gnome-desktop-4 tinysparql-3.0 icu-uc icu-i18n; do
             if pkg-config --exists "$dep"; then
               printf '%s: %s\n' "$dep" "$(pkg-config --modversion "$dep")"
@@ -100,4 +103,5 @@ jobs:
           path: |
             _rustexplorer-logs/
             _rustexplorer-build/meson-logs/
+            _rustexplorer-autoar/build/meson-logs/
           if-no-files-found: warn

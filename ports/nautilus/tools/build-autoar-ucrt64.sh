@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Build the original LGPL library, not an archive API stub. Runner or an
+# existing UCRT64 development environment; nothing installed on the user's PC
+# by invoking this script in CI. Requires existing gcc/meson/ninja/libarchive.
+set -euo pipefail
+
+if [[ ${MSYSTEM:-} != UCRT64 ]]; then
+  printf '%s\n' 'Run only in an MSYS2 UCRT64 development environment.' >&2
+  exit 1
+fi
+if pkg-config --atleast-version=0.4.4 gnome-autoar-0; then
+  printf 'Existing gnome-autoar: %s\n' "$(pkg-config --modversion gnome-autoar-0)"
+  exit 0
+fi
+
+work="${1:?Specify a new dependency build directory}"
+mkdir -- "$work"
+work="$(cd "$work" && pwd)"
+cd "$work"
+
+archive=gnome-autoar-0.4.5.tar.xz
+curl --fail --location --retry 3 --output "$archive" \
+  "https://download.gnome.org/sources/gnome-autoar/0.4/$archive"
+printf '%s  %s\n' '838c5306fc38bfaa2f23abe24262f4bf15771e3303fb5dcb74f5b9c7a615dabe' "$archive" | sha256sum --check
+tar -xf "$archive"
+
+# The UCRT64 prefix here is the isolated CI runner environment. Use the
+# original dynamic library with its own LGPL attribution and source.
+meson setup build gnome-autoar-0.4.5 --prefix="$(cygpath -m "$MINGW_PREFIX")" \
+  -Dgtk=false -Dintrospection=disabled -Dvapi=false -Dtests=false -Dgtk_doc=false \
+  --buildtype=debugoptimized --wrap-mode=nodownload
+meson compile -C build
+meson install -C build
+pkg-config --atleast-version=0.4.4 gnome-autoar-0
+pkg-config --modversion gnome-autoar-0
