@@ -329,3 +329,9 @@ upstream Meson options; Windows configure ещё не делался.
 - Patch 0016 replaces memrchr for the NUL-terminated string with equivalent ISO C strrchr, retaining initial dot/UTF-8/tar/whitespace semantics, and adds six test cases.
 - Link and runtime tests not yet verified.
 - https://github.com/vld7wn/rwin/actions/runs/53133493194
+
+## Linked development snapshot retention
+
+- CI stages only actually linked x64 PE outputs and requires Autoar original source SHA-256, compiled schema and Russian translation.
+- Bundle: app/extension/Autoar binaries alongside full original sources, license, ordered port/dependency patches and tools; no redistributed MSYS2 runtime packages. This is a developer snapshot requiring compatible UCRT64 dependencies, not a release or standalone ZIP.
+- CI captures version startup separately and retains compile/test diagnostics even if tests fail. It does not claim GUI success from a CLI version check.

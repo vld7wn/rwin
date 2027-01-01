@@ -90,6 +90,34 @@ jobs:
           # Collect independent compiler errors in one CI run.
           ninja -C _rustexplorer-build -k 0
           meson test -C _rustexplorer-build --print-errorlogs
+      - name: Stage linked development snapshot with corresponding source
+        if: always()
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          if [[ -f _rustexplorer-build/src/RustExplorer.exe ]]; then
+            python ports/nautilus/tools/stage-ucrt64-preview.py \
+              --build _rustexplorer-build --autoar _rustexplorer-autoar \
+              --out _rustexplorer-linked-preview
+            pacman -Q > _rustexplorer-logs/installed-packages.txt
+          else
+            echo "Native executable not linked; no snapshot produced."
+          fi
+      - name: Check linked application's version
+        if: always() && hashFiles('_rustexplorer-linked-preview/bin/RustExplorer.exe') != ''
+        timeout-minutes: 2
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          _rustexplorer-linked-preview/bin/RustExplorer.exe --version 2>&1 | tee _rustexplorer-logs/version.log
+          grep -F '51.2' _rustexplorer-logs/version.log
+      - name: Preserve linked development snapshot (not a release)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustexplorer-ucrt64-linked-development
+          path: _rustexplorer-linked-preview/
+          if-no-files-found: ignore
       - name: Preserve build diagnostics
         if: always()
         uses: actions/upload-artifact@v4

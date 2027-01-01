@@ -1,4 +1,4 @@
-# RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.7)
+# RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.8)
 
 This is the actual GNOME Files codebase, not another file-manager UI.
 It is an **initial source/patch checkpoint**, not an executable or a Windows build.
@@ -7,7 +7,7 @@ It is an **initial source/patch checkpoint**, not an executable or a Windows bui
 
 - `upstream/` — untouched Nautilus 51.2. All 565 Git blobs match the upstream commit.
 - `upstream-manifest.json` — original file names, modes, lengths and blob SHA-1 hashes.
-- `patches/` — twelve ordered port patches (including the original three).
+- `patches/` — sixteen ordered port patches (including the original three).
 - `tools/port.py` — offline verification, non-overwriting preparation and host test.
 - `tests/` — portable Windows filename and logical-drive model tests.
 - `LICENSE` — GNU GPL version 3 text copied from upstream.
@@ -91,3 +91,9 @@ Windows CI 53126479375 confirmed Autoar compilation and Nautilus Meson
 configuration. Blueprint 0.22.2 failed decoding UTF-8 with Windows cp1252;
 patch 0013 sets Python UTF-8 mode for the unchanged upstream UI resources.
 Next compile is pending; no usable Windows executable yet.
+
+Checkpoint 0.8 addresses Windows C and test-fixture compatibility (0014–0016).
+CI will retain linked development executables only when native PE x64 output,
+Autoar source digest, schema and Russian translation are present. The snapshot
+includes the complete corresponding sources and checksum inventory, not the
+MSYS2 runtime DLL collection; it is not a standalone distribution.
