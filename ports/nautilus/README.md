@@ -49,9 +49,8 @@ upstream files are never changed.
 лицензии сохранены. Патчи исправляют начальные несоответствия Win32, получают Windows Known Folders,
 расширяют список дисков и отделяют Linux-specific GIO/portals от Windows.
 Четыре пакета больше не требуются в Windows-ветке конфигурации Meson.
-Нативные API, GUI и доступность прочих пакетов пока не проверены компиляцией.
-
-Полный Meson configure, компиляция и GUI на Windows ещё не выполнены.
+Meson configure для Windows UCRT64 прошёл (CI 53126479375), компиляция
+C/GTK начата. Завершённая компиляция и GUI не подтверждены.
 Подробности: `../../docs/explorer/nautilus-port-audit.md`.
 
 Checkpoint 0.3 adds native Windows Properties through the system Shell; POSIX UID/GID and chmod editing is not mapped to Windows ACLs. The system Security page handles actual Windows permissions. Runtime Windows verification is pending.
@@ -62,7 +61,7 @@ and folder descendants as notified by Nautilus). No GNOME LocalSearch daemon
 or TinySPARQL is used on Windows. The original simple folder search remains;
 content index and media metadata facets are not implemented yet.
 Run `python3 tools/port.py test-glib` with GLib/GIO development files.
-These tests are queued in CI; not yet confirmed in the local environment.
+Both GLib scenarios passed in Linux and Windows CI.
 
 Checkpoint 0.5 uses native IShellItemImageFactory thumbnails on Windows with
 the original Nautilus asynchronous request queue, a two-request concurrency
@@ -74,7 +73,7 @@ Checkpoint 0.6 separates the Unix mount-trash traversal from Windows.
 Windows Recycle Bin state is queried in a low-priority worker and emptying
 uses the system Shell API with confirmation. Native list/restore of recycled
 items remains unfinished. No deletion test against a real Recycle Bin was run.
-Original gnome-autoar 0.4.5 is pinned for the CI build if no package is available.
+Original gnome-autoar 0.4.5 is pinned and compiled with dependency patches in CI.
 
 Checkpoint 0.7 makes Windows preferences application-local (GLib keyfile
 backend), drops required GNOME/Tracker session schemas, uses the native clock
@@ -87,3 +86,8 @@ Autoar dependency patches: compile fix and initial Windows archive path
 hardening. The 46 portable path cases pass locally; CI validates the native
 library. Symlink/hardlink/special-entry extraction intentionally unsupported
 until audited; no claim that the current extraction is a race-proof sandbox.
+
+Windows CI 53126479375 confirmed Autoar compilation and Nautilus Meson
+configuration. Blueprint 0.22.2 failed decoding UTF-8 with Windows cp1252;
+patch 0013 sets Python UTF-8 mode for the unchanged upstream UI resources.
+Next compile is pending; no usable Windows executable yet.

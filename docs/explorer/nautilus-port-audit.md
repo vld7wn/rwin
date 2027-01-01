@@ -286,3 +286,14 @@ upstream Meson options; Windows configure ещё не делался.
   Full real malicious-archive corpus and filesystem operations unverified.
   CI always compiles the pinned hardened source; does not silently select
   an unpatched Autoar package.
+
+## CI run 53126479375 — first successful Windows configure
+
+- Autoar 0001 compiled and installed on the isolated Windows runner.
+- Nautilus Meson configure succeeded without GNOME Desktop or TinySPARQL.
+  Native compilation started (314 Ninja targets). Original Blueprint
+  compiler 0.22.2 failed with UnicodeDecodeError in cp1252, not with missing UI.
+- Patch 0013 sets PYTHONUTF8=1 for the Blueprint custom target. All original
+  33 Blueprint files remain intact, preserving the original GUI and locale.
+  Full native link/startup still pending.
+- https://github.com/vld7wn/rwin/actions/runs/53126479375
