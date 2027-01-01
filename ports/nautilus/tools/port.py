@@ -154,6 +154,8 @@ def prepare(destination):
         subprocess.run(["git", "init", "-q", str(work)], check=True)
         for patch in PATCHES:
             path = ROOT / "patches" / patch
+            if b"\r\n" in path.read_bytes():
+                raise ValueError(f"Patch line endings were converted to CRLF: {path}; restore exact Git blob (LF)")
             subprocess.run(["git", "-C", str(work), "-c", "core.autocrlf=false", "apply", "--check", str(path)], check=True)
             subprocess.run(["git", "-C", str(work), "-c", "core.autocrlf=false", "apply", str(path)], check=True)
             print(f"Applied {patch}", flush=True)

@@ -227,3 +227,14 @@ upstream Meson options; Windows configure ещё не делался.
 - https://download.gnome.org/sources/gnome-autoar/0.4/gnome-autoar-0.4.5.sha256sum
 - https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shqueryrecyclebinw
 - https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shemptyrecyclebinw
+
+## CI correction after run 53125212741
+
+- Linux: 565/565 source blobs, 319/319 portable checks, 2/2 GLib favorites
+  cases (including restart, Unicode, duplicate, folder move, persistence
+  and failed write/corruption) all passed.
+- Windows: original source fetch now passes all 565 hash checks; applying
+  first patch failed on checkout line endings. New directory-scoped
+  .gitattributes prevents CRLF conversions for patches and shell scripts.
+  Tested locally with core.autocrlf=true; all 11 patch files retain exact
+  bytes. Next Windows run will verify the correction directly.
