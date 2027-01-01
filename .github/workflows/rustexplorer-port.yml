@@ -1,0 +1,98 @@
+name: RustExplorer - upstream and Windows port checks
+
+on:
+  push:
+    branches:
+      - feature/rustexplorer-nautilus-51.2
+    paths:
+      - 'ports/nautilus/**'
+      - '.github/workflows/rustexplorer-port.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rustexplorer-port-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify exact original Nautilus release
+        run: python3 ports/nautilus/tools/port.py fetch
+      - name: Compile and run portable model tests
+        run: python3 ports/nautilus/tools/port.py test
+
+  windows-ucrt64:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gettext-tools
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-libadwaita
+            mingw-w64-ucrt-x86_64-glycin
+            mingw-w64-ucrt-x86_64-icu
+            mingw-w64-ucrt-x86_64-blueprint-compiler
+      - name: Verify and apply ordered patches
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python ports/nautilus/tools/port.py fetch
+          python ports/nautilus/tools/port.py test
+          python ports/nautilus/tools/port.py prepare --out _rustexplorer-source
+      - name: Probe remaining dependencies, configure and compile
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p _rustexplorer-logs
+          exec > >(tee _rustexplorer-logs/build.log) 2>&1
+          pacman -Q
+          # Install available candidates only, then let Meson determine actual
+          # correctness. Missing dependencies are not replaced with dummy libraries.
+          for suffix in gnome-autoar gnome-desktop gnome-desktop4 tinysparql tracker3; do
+            candidate="mingw-w64-ucrt-x86_64-${suffix}"
+            if pacman -Si "$candidate" >/dev/null 2>&1; then
+              pacman -S --needed --noconfirm "$candidate"
+            fi
+          done
+          for dep in glib-2.0 gio-2.0 gmodule-no-export-2.0 gtk4 libadwaita-1 glycin-2 glycin-gtk4-2 gnome-autoar-0 gnome-desktop-4 tinysparql-3.0 icu-uc icu-i18n; do
+            if pkg-config --exists "$dep"; then
+              printf '%s: %s\n' "$dep" "$(pkg-config --modversion "$dep")"
+            else
+              printf '%s: MISSING\n' "$dep"
+            fi
+          done
+          meson setup _rustexplorer-build _rustexplorer-source \
+            -Dselinux=disabled -Dcloudproviders=disabled -Dextensions=false \
+            -Dintrospection=false -Ddocs=false -Dtests=headless \
+            --buildtype=debugoptimized --wrap-mode=nodownload
+          meson compile -C _rustexplorer-build
+          meson test -C _rustexplorer-build --print-errorlogs
+      - name: Preserve build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustexplorer-ucrt64-diagnostics
+          path: |
+            _rustexplorer-logs/
+            _rustexplorer-build/meson-logs/
+          if-no-files-found: warn
