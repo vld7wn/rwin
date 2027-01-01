@@ -351,3 +351,10 @@ upstream Meson options; Windows configure ещё не делался.
 - Windows watches the bookmark parent directory for replacements and coalesces notifications with a single 150 ms debounce. Pending callbacks are cancelled on save/finalization; no polling or background timer when idle.
 - Directories with archive-looking names are not advertised as archives.
 - Native monitor behavior still requires CI verification.
+
+## 0019 — native NTFS symbolic links and safe headless failure
+
+- Win32 CreateSymbolicLinkW uses existing privileges/developer-mode capability, handles native file/directory paths and Win32 errors. No elevation, registry edits, or enablement of Developer Mode.
+- Headless operation error dialog explicitly returns CANCEL when no GDK display is available, avoiding the observed access violation. Existing GUI dialog behavior remains.
+- Native test probes actual symlink capability. If unavailable, it checks that the original operation reports failure and target stays intact, then explicitly skips success-path cases. If available, original link/undo/redo cases are retained. Actual Windows verification is pending.
+- https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createsymboliclinkw

@@ -1,0 +1,228 @@
+From b502d7a670be1c288e30deb7fa72262f9d0bfab9 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 14:59:12 +0300
+Subject: [PATCH] Create native NTFS symlinks and cancel headless error dialogs
+ safely
+
+---
+ src/nautilus-file-operations.c               | 17 +++++
+ src/nautilus-win32-symlink.h                 | 74 ++++++++++++++++++++
+ test/displayless/test-file-operations-link.c | 64 +++++++++++++++++
+ 3 files changed, 155 insertions(+)
+ create mode 100644 src/nautilus-win32-symlink.h
+
+diff --git a/src/nautilus-file-operations.c b/src/nautilus-file-operations.c
+index a55a2a9..9669abc 100644
+--- a/src/nautilus-file-operations.c
++++ b/src/nautilus-file-operations.c
+@@ -71,6 +71,7 @@
+ #include "nautilus-tag-manager.h"
+ #include "nautilus-trash-monitor.h"
+ #include "nautilus-ui-utilities.h"
++#include "nautilus-win32-symlink.h"
+ 
+ #ifdef GDK_WINDOWING_X11
+ #include <gdk/x11/gdkx.h>
+@@ -790,6 +791,17 @@ do_run_simple_dialog (gpointer _data)
+ 
+     g_mutex_lock (&data->mutex);
+ 
++    /* No GTK display in headless operations: cancel safely instead of
++     * constructing an Adwaita widget without a display. */
++    if (gdk_display_get_default () == NULL)
++    {
++        data->result = RESPONSE_CANCEL;
++        data->completed = TRUE;
++        g_cond_signal (&data->cond);
++        g_mutex_unlock (&data->mutex);
++        return G_SOURCE_REMOVE;
++    }
++
+     /* Create the dialog. */
+     AdwAlertDialog *dialog = nautilus_dialog_with_responses (data->heading,
+                                                              data->body,
+@@ -6135,10 +6147,15 @@ link_file (CopyMoveJob  *job,
+         {
+             not_local = TRUE;
+         }
++#ifdef G_OS_WIN32
++        else if (nautilus_win32_make_symbolic_link (dest, src,
++                                                   common->cancellable, &error))
++#else
+         else if (g_file_make_symbolic_link (dest,
+                                             path,
+                                             common->cancellable,
+                                             &error))
++#endif
+         {
+             if (common->undo_info != NULL)
+             {
+diff --git a/src/nautilus-win32-symlink.h b/src/nautilus-win32-symlink.h
+new file mode 100644
+index 0000000..3bc2272
+--- /dev/null
++++ b/src/nautilus-win32-symlink.h
+@@ -0,0 +1,74 @@
++/* Windows native symbolic links. SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++#include <gio/gio.h>
++
++#ifdef G_OS_WIN32
++#include <glib/gwin32.h>
++#include <windows.h>
++
++static inline gboolean
++nautilus_win32_make_symbolic_link (GFile        *destination,
++                                  GFile        *source,
++                                  GCancellable *cancellable,
++                                  GError      **error)
++{
++    if (g_cancellable_set_error_if_cancelled (cancellable, error))
++    {
++        return FALSE;
++    }
++    g_autofree char *target_path = g_file_get_path (source);
++    g_autofree char *link_path = g_file_get_path (destination);
++    if (!target_path || !link_path)
++    {
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                             "NTFS symbolic links require native paths");
++        return FALSE;
++    }
++    g_autofree gunichar2 *target = g_utf8_to_utf16 (target_path, -1, NULL, NULL, error);
++    if (!target)
++    {
++        return FALSE;
++    }
++    g_autofree gunichar2 *link = g_utf8_to_utf16 (link_path, -1, NULL, NULL, error);
++    if (!link)
++    {
++        return FALSE;
++    }
++    DWORD attributes = GetFileAttributesW ((LPCWSTR) target);
++    if (attributes == INVALID_FILE_ATTRIBUTES)
++    {
++        DWORD code = GetLastError ();
++        g_autofree char *message = g_win32_error_message (code);
++        g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", message);
++        return FALSE;
++    }
++    DWORD flags = (attributes & FILE_ATTRIBUTE_DIRECTORY) ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
++    /* Use the existing OS capability only. Never elevate or enable Developer Mode. */
++    if (CreateSymbolicLinkW ((LPCWSTR) link, (LPCWSTR) target,
++                             flags | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE))
++    {
++        return TRUE;
++    }
++    DWORD code = GetLastError ();
++    if (code == ERROR_INVALID_PARAMETER)
++    {
++        if (CreateSymbolicLinkW ((LPCWSTR) link, (LPCWSTR) target, flags))
++        {
++            return TRUE;
++        }
++        code = GetLastError ();
++    }
++    GIOErrorEnum io_code = G_IO_ERROR_FAILED;
++    if (code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS)
++        io_code = G_IO_ERROR_EXISTS;
++    else if (code == ERROR_ACCESS_DENIED || code == ERROR_PRIVILEGE_NOT_HELD)
++        io_code = G_IO_ERROR_PERMISSION_DENIED;
++    else if (code == ERROR_NOT_SUPPORTED || code == ERROR_INVALID_FUNCTION)
++        io_code = G_IO_ERROR_NOT_SUPPORTED;
++    else if (code == ERROR_INVALID_NAME || code == ERROR_FILENAME_EXCED_RANGE)
++        io_code = G_IO_ERROR_INVALID_FILENAME;
++    g_autofree char *message = g_win32_error_message (code);
++    g_set_error (error, G_IO_ERROR, io_code, "%s", message);
++    return FALSE;
++}
++#endif
+diff --git a/test/displayless/test-file-operations-link.c b/test/displayless/test-file-operations-link.c
+index 5b6f454..f546d06 100644
+--- a/test/displayless/test-file-operations-link.c
++++ b/test/displayless/test-file-operations-link.c
+@@ -10,6 +10,7 @@
+ #include <nautilus-file-operations.h>
+ 
+ #include "test-utilities.h"
++#include "nautilus-win32-symlink.h"
+ 
+ typedef struct
+ {
+@@ -70,10 +71,73 @@ assert_links (const GStrv links_hierarchy,
+     }
+ }
+ 
++#ifdef G_OS_WIN32
++typedef struct
++{
++    gboolean done;
++    gboolean success;
++} WindowsLinkResult;
++
++static void
++windows_link_result_cb (GHashTable *uris, gboolean success, gpointer data)
++{
++    WindowsLinkResult *result = data;
++    result->success = success;
++    result->done = TRUE;
++}
++
++static gboolean
++windows_link_capability (void)
++{
++    g_autoptr (GFile) root = g_file_new_for_path (test_get_tmp_dir ());
++    g_autoptr (GFile) target = g_file_get_child (root, "link-capability-target");
++    g_autoptr (GFile) link = g_file_get_child (root, "link-capability-probe");
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GFileOutputStream) stream = g_file_create (target, G_FILE_CREATE_NONE, NULL, &error);
++    g_assert_no_error (error);
++    g_assert_nonnull (stream);
++    g_assert_true (g_output_stream_close (G_OUTPUT_STREAM (stream), NULL, &error));
++    g_assert_no_error (error);
++    gboolean available = nautilus_win32_make_symbolic_link (link, target, NULL, &error);
++    if (available)
++    {
++        g_assert_no_error (error);
++        g_assert_true (g_file_delete (link, NULL, &error));
++        g_assert_no_error (error);
++        g_assert_true (g_file_query_exists (target, NULL));
++    }
++    else
++    {
++        g_assert_nonnull (error);
++        g_assert_true (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED) ||
++                       g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED));
++        g_test_message ("No native symbolic-link capability: %s", error->message);
++        WindowsLinkResult result = { FALSE, FALSE };
++        GList single = { .data = target };
++        nautilus_file_operations_link (&single, root, NULL, NULL,
++                                       windows_link_result_cb, &result);
++        ITER_CONTEXT_WHILE (!result.done);
++        g_assert_false (result.success);
++        g_assert_true (g_file_query_exists (target, NULL));
++        g_autoptr (GFile) attempted = g_file_get_child (root, "Link to link-capability-target");
++        g_assert_false (g_file_query_exists (attempted, NULL));
++    }
++    test_clear_tmp_dir ();
++    return available;
++}
++#endif
++
+ static void
+ run_link_testcases (LinkTestCase test_cases[],
+                     gsize        n)
+ {
++#ifdef G_OS_WIN32
++    if (!windows_link_capability ())
++    {
++        g_test_skip ("Native symlinks unavailable; safe refusal verified above");
++        return;
++    }
++#endif
+     for (gsize i = 0; i < n; i++)
+     {
+         const GStrv file_hierarchy = test_cases[i].file_hierarchy;
+-- 
+2.56.1
+
