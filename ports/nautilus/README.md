@@ -7,7 +7,7 @@ This repository is the source/patch checkpoint. CI builds the original C/GTK app
 
 - `upstream/` — untouched Nautilus 51.2. All 565 Git blobs match the upstream commit.
 - `upstream-manifest.json` — original file names, modes, lengths and blob SHA-1 hashes.
-- `patches/` — twenty-two ordered port patches (including the original three).
+- `patches/` — twenty-three ordered port patches (including the original three).
 - `tools/port.py` — offline verification, non-overwriting preparation and host test.
 - `tests/` — portable Windows filename and logical-drive model tests.
 - `LICENSE` — GNU GPL version 3 text copied from upstream.
@@ -112,3 +112,20 @@ bookmark test's read of an asynchronously replaced file. Patch 0022 adds a
 bounded retry in Windows worker I/O and the test polling helper; persistent
 errors remain failures and an unreadable initial bookmark file is not treated
 as empty. Native repeat verification is pending.
+
+When the native PE dependency inventory is complete, the preview can be sealed
+with an explicitly listed runtime and `Start-RustExplorer.cmd`. The launcher
+uses an existing MSYS2 UCRT64 prefix, with process-only PATH; it never installs
+packages or changes the global Windows configuration. The package inventory
+and exact package-install command will be included in `runtime-packages.txt`.
+No external runtime libraries are redistributed. Four additional sealing tests
+verify the final checksum manifest and rejection of missing/tampered inputs.
+
+CI 53167193228 captured a responsive native 940x600 GTK window containing
+both actual Windows drives and the Unicode fixture file. Its final shutdown
+check failed because the PowerShell process exit code was unavailable, so the
+full smoke is not yet a pass. The runtime import audit succeeded: 73 native
+images, 47 package owners, zero unresolved static imports. Patch 0023 bypasses
+a GVFS-only network mount for Windows internal-place readiness; native network
+discovery remains incomplete. The next smoke uses an owned process handle,
+restricted PATH and Russian LANGUAGE to verify actual localization.

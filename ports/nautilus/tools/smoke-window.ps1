@@ -5,6 +5,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Preview,
     [Parameter(Mandatory=$true)][string]$Logs,
     [int]$TimeoutSeconds = 45,
+    [string]$Runtime,
+    [string]$Language,
     [switch]$IsolatedPath
 )
 $ErrorActionPreference = 'Stop'
@@ -23,20 +25,41 @@ $fixture = Join-Path ([IO.Path]::GetTempPath()) $fixtureName
 [IO.File]::WriteAllText((Join-Path $fixture 'example.txt'), 'RustExplorer GUI fixture')
 $unicodeName = ([string][char]0x0424 + [char]0x0430 + [char]0x0439 + [char]0x043b) + '.txt'
 [IO.File]::WriteAllText((Join-Path $fixture $unicodeName), 'Unicode filename fixture')
+if ($Language) { $env:LANGUAGE = $Language }
 $env:GDK_BACKEND = 'win32'
 $env:GTK_A11Y = 'none'
 $env:G_DEBUG = 'fatal-criticals'
 $env:GSETTINGS_SCHEMA_DIR = Join-Path $root 'share\glib-2.0\schemas'
-if ($IsolatedPath) {
+if ($Runtime) {
+    $runtimeRoot = (Resolve-Path -LiteralPath $Runtime).Path
+    $env:PATH = (Join-Path $root 'bin') + ';' + (Join-Path $runtimeRoot 'bin') + ';' + (Join-Path $env:SystemRoot 'System32') + ';' + $env:SystemRoot
+    $env:XDG_DATA_DIRS = (Join-Path $root 'share') + ';' + (Join-Path $runtimeRoot 'share')
+} elseif ($IsolatedPath) {
     $env:PATH = (Join-Path $root 'bin') + ';' + (Join-Path $env:SystemRoot 'System32') + ';' + $env:SystemRoot
 }
 $stdout = Join-Path $logsDir 'window-stdout.txt'
 $stderr = Join-Path $logsDir 'window-stderr.txt'
 $process = $null
+$stdoutTask = $null
+$stderrTask = $null
 try {
     # Never open a user's real directory. No shell substitution or registry edits.
-    $process = Start-Process -FilePath $exe -ArgumentList @('--new-window', ('"' + $fixture + '"')) `
-        -WorkingDirectory $root -NoNewWindow -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    # Own a real process handle and read redirected streams asynchronously.
+    # Start-Process -PassThru can lose the exit-code handle after process exit.
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $exe
+    $start.Arguments = '--new-window "' + $fixture + '"'
+    $start.WorkingDirectory = $root
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    if (-not $process.Start()) { throw 'Unable to start RustExplorer process.' }
+    $nativeHandle = $process.Handle
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $handle = [IntPtr]::Zero
     while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
@@ -53,6 +76,7 @@ try {
         throw "No responsive RustExplorer window for requested directory; last title: $($process.MainWindowTitle)"
     }
     $openMs = $watch.ElapsedMilliseconds
+    Write-Host "Responsive native window: $($process.MainWindowTitle); handle $($handle.ToInt64()); ${openMs}ms"
     Start-Sleep -Seconds 3
     $process.Refresh()
     if ($process.HasExited -or -not $process.Responding -or $process.MainWindowHandle -ne $handle) {
@@ -66,7 +90,7 @@ try {
         timeToWindowMs = $openMs
         workingSetBytes = $process.WorkingSet64
         privateBytes = $process.PrivateMemorySize64
-        isolatedPath = [bool]$IsolatedPath
+        isolatedPath = [bool]($IsolatedPath -or $Runtime)
         screenshot = 'not-captured'
         scope = 'Disposable Windows CI; launch and responsive window only'
     }
@@ -112,18 +136,22 @@ public static class RustExplorerWindowCapture {
         }
     } catch { Write-Host "Optional window capture unavailable: $($_.Exception.Message)" }
     # Close only this exact process, never other running programs.
-    [void]$process.CloseMainWindow()
+    if (-not $process.CloseMainWindow()) { throw 'Closing native window failed.' }
     if (-not $process.WaitForExit(15000)) { throw 'RustExplorer did not exit after closing its window.' }
-    if ($process.ExitCode -ne 0) { throw "RustExplorer exit code $($process.ExitCode)" }
+    $exitCode = $process.ExitCode
+    if ($null -eq $exitCode -or $exitCode -ne 0) { throw "RustExplorer exit code $exitCode" }
+    $result['exitCode'] = $exitCode
     if (-not (Test-Path -LiteralPath (Join-Path $fixture $unicodeName) -PathType Leaf)) { throw 'Fixture unexpectedly changed.' }
     $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logsDir 'window-smoke.json') -Encoding UTF8
     $result | ConvertTo-Json | Write-Host
     Write-Host 'GUI smoke: responsive directory window and normal shutdown.'
 } finally {
     if ($null -ne $process) {
-        $process.Refresh()
-        if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
-        $process.Dispose()
+        try {
+            if ($null -ne $stdoutTask -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+            if ($null -ne $stdoutTask) { $stdoutTask.GetAwaiter().GetResult() | Set-Content -LiteralPath $stdout -Encoding UTF8 }
+            if ($null -ne $stderrTask) { $stderrTask.GetAwaiter().GetResult() | Set-Content -LiteralPath $stderr -Encoding UTF8 }
+        } finally { $process.Dispose() }
     }
     if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr | Write-Host }
     Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue

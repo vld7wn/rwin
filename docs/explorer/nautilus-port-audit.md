@@ -406,3 +406,15 @@ upstream Meson options; Windows configure ещё не делался.
 - All 314 build targets linked and the other 16 upstream suites passed. An intermittent permission-denied during the asynchronous bookmark test's read of the native replaced file failed the test. The GUI step was skipped, not passed.
 - Patch 0022 bounds retries of transient Windows permission-denied/busy errors to eight 25 ms sleeps on worker threads and in the test polling helper. Persistent errors are not hidden; an unreadable original file is not overwritten on initial load. Linux behavior is unchanged.
 - CI will repeat the actual bookmark suite before assessing stability; the GUI check runs on the successfully linked executable even when an independent test suite fails, producing diagnostic evidence without promoting a failed run to a release.
+
+## Runtime launcher checkpoint
+
+- Four seal logic tests pass, including manifest coverage, unresolved import rejection, tampered binary rejection and unsafe DLL-name rejection.
+- `Start-RustExplorer.cmd` uses a verified existing MSYS2 UCRT64 prefix in its own PATH only; all runtime DLL names must be present. No registry, install or shell changes. A separate CI script tests rejection of a missing runtime and verifies `--version` from a clean caller PATH. Native GUI smoke now uses the same restricted runtime and data paths rather than inherited build tools.
+- Sealing the development snapshot adds the observed runtime package inventory and exact install command, then regenerates its integrity manifest. It is not a standalone bundle or a trusted-signed release.
+
+## CI run 53167193228 — actual Windows GTK window captured
+
+- 17/17 original displayless suites pass on this repeat. A real 940x600 GTK window displayed the folder, sample text file, Cyrillic filename and native C:/D: drives in the original UI. The screenshot is in diagnostics artifact 18413580701; the GUI test nevertheless failed at the final shutdown check because PowerShell returned an empty exit code. This is not a full smoke pass.
+- Static runtime audit: 73 application/runtime PE images, 47 UCRT64 package owners, 0 unresolved imports. The native runtime is not redistributed. Runtime resource paths for Adwaita/hicolor, MIME, schemas, GDK-Pixbuf and GIO modules exist on that runner; Glycin loader paths need separate verification.
+- Patch 0023 skips a GVFS-only network mounting operation in the Windows readiness path. No network discovery claim; Windows mapped drives and UNC paths use native file paths. Next smoke uses an owned process handle and redirects output asynchronously; Russian-language GUI capture requested via LANGUAGE=ru.

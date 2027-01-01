@@ -1,0 +1,56 @@
+From e6679bf874e73b292bcd7db0fbdefc84fb559e72 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 19:46:10 +0300
+Subject: [PATCH] Do not mount unsupported GVFS network backend on Windows
+
+---
+ src/nautilus-internal-place-file.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/nautilus-internal-place-file.c b/src/nautilus-internal-place-file.c
+index dbb59d0..c4db095 100644
+--- a/src/nautilus-internal-place-file.c
++++ b/src/nautilus-internal-place-file.c
+@@ -46,6 +46,7 @@ typedef struct
+     gpointer callback_data;
+ } InternalPlaceFileCallback;
+ 
++#ifndef G_OS_WIN32
+ static void
+ network_mount_callback (GObject      *source_object,
+                         GAsyncResult *result,
+@@ -78,6 +79,7 @@ network_mount_callback (GObject      *source_object,
+     }
+     g_list_free_full (callbacks, g_free);
+ }
++#endif
+ 
+ static void
+ real_call_when_ready (NautilusFile         *file,
+@@ -85,6 +87,7 @@ real_call_when_ready (NautilusFile         *file,
+                       NautilusFileCallback  callback,
+                       gpointer              callback_data)
+ {
++#ifndef G_OS_WIN32
+     NautilusInternalPlaceFile *self = NAUTILUS_INTERNAL_PLACE_FILE (file);
+ 
+     if (NAUTILUS_IS_NETWORK_DIRECTORY (file->details->directory) &&
+@@ -118,9 +121,13 @@ real_call_when_ready (NautilusFile         *file,
+                                            network_mount_callback, self);
+         }
+     }
+-    else if (callback != NULL)
++    else
++#endif
++    if (callback != NULL)
+     {
+-        /* Internal place attributes are static, so its always ready. */
++        /* The Win32 GIO backend does not implement GVFS network mounting.
++         * Internal place metadata is static; mapped-drive/UNC access uses
++         * native paths, and network discovery still needs a Windows adapter. */
+         (*callback)(file, callback_data);
+     }
+ }
+-- 
+2.56.1
+

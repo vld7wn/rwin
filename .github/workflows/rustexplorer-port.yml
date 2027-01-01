@@ -28,7 +28,9 @@ jobs:
       - name: Compile and run portable model tests
         run: python3 ports/nautilus/tools/port.py test
       - name: Validate PE dependency audit logic
-        run: python3 ports/nautilus/tests/test-runtime-audit.py
+        run: |
+          python3 ports/nautilus/tests/test-runtime-audit.py
+          python3 ports/nautilus/tests/test-seal-runtime-preview.py
       - name: Install GLib development headers for the isolated store tests
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev
       - name: Test favorites storage, reload, relocation and failure handling
@@ -122,7 +124,8 @@ jobs:
           set -euo pipefail
           powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/smoke-window.ps1)" \
             -Preview "$(cygpath -w _rustexplorer-linked-preview)" \
-            -Logs "$(cygpath -w _rustexplorer-logs)"
+            -Logs "$(cygpath -w _rustexplorer-logs)" \
+            -Runtime "$(cygpath -w /ucrt64)" -Language ru
       - name: Inventory the native Windows DLL closure and installed package versions
         if: always() && hashFiles('_rustexplorer-linked-preview/bin/RustExplorer.exe') != ''
         shell: msys2 {0}
@@ -132,6 +135,16 @@ jobs:
             --preview _rustexplorer-linked-preview \
             --runtime "$(cygpath -w /ucrt64)" \
             --out _rustexplorer-logs/runtime-audit.json
+      - name: Seal preview with launcher and verify its process-local runtime
+        if: always() && hashFiles('_rustexplorer-logs/runtime-audit.json') != ''
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python ports/nautilus/tools/seal-runtime-preview.py \
+            --preview _rustexplorer-linked-preview --audit _rustexplorer-logs/runtime-audit.json
+          powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/test-launcher.ps1)" \
+            -Preview "$(cygpath -w _rustexplorer-linked-preview)" \
+            -Runtime "$(cygpath -w /ucrt64)"
       - name: Preserve linked development snapshot (not a release)
         if: always()
         uses: actions/upload-artifact@v4
