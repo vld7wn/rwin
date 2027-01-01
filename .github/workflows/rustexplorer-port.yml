@@ -117,6 +117,7 @@ jobs:
         with:
           name: rustexplorer-ucrt64-linked-development
           path: _rustexplorer-linked-preview/
+          include-hidden-files: true
           if-no-files-found: ignore
       - name: Preserve build diagnostics
         if: always()

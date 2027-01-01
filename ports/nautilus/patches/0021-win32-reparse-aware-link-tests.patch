@@ -1,0 +1,171 @@
+From 99258b66fa3266ec06d08e5c47ecba924ff587a2 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 15:10:04 +0300
+Subject: [PATCH] Verify native reparse tags and prevent recursive deletion
+ through reparse points
+
+---
+ src/nautilus-file-operations.c               | 19 +++++++++++
+ src/nautilus-win32-symlink.h                 | 34 ++++++++++++++++++++
+ test/displayless/test-file-operations-link.c | 28 ++++++++++++++++
+ test/test-utilities.c                        | 11 +++++++
+ 4 files changed, 92 insertions(+)
+
+diff --git a/src/nautilus-file-operations.c b/src/nautilus-file-operations.c
+index 9669abc..79168ca 100644
+--- a/src/nautilus-file-operations.c
++++ b/src/nautilus-file-operations.c
+@@ -1279,6 +1279,15 @@ delete_file_recursively (GFile          *file,
+     {
+         g_autoptr (GFileEnumerator) enumerator = NULL;
+ 
++#ifdef G_OS_WIN32
++        gboolean reparse_handled = FALSE;
++        success = nautilus_win32_remove_reparse_point (file, cancellable,
++                                                        &reparse_handled, &error);
++        if (reparse_handled)
++        {
++            break;
++        }
++#endif
+         success = g_file_delete (file, cancellable, &error);
+         if (success ||
+             !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY))
+@@ -1287,6 +1296,16 @@ delete_file_recursively (GFile          *file,
+         }
+ 
+         g_clear_error (&error);
++#ifdef G_OS_WIN32
++        /* Recheck before enumerating, since native GIO may follow links.
++         * This reduces accidental traversal; not a race-proof sandbox. */
++        success = nautilus_win32_remove_reparse_point (file, cancellable,
++                                                        &reparse_handled, &error);
++        if (reparse_handled)
++        {
++            break;
++        }
++#endif
+ 
+         enumerator = g_file_enumerate_children (file,
+                                                 G_FILE_ATTRIBUTE_STANDARD_NAME,
+diff --git a/src/nautilus-win32-symlink.h b/src/nautilus-win32-symlink.h
+index 3bc2272..ebe10ea 100644
+--- a/src/nautilus-win32-symlink.h
++++ b/src/nautilus-win32-symlink.h
+@@ -71,4 +71,38 @@ nautilus_win32_make_symbolic_link (GFile        *destination,
+     g_set_error (error, G_IO_ERROR, io_code, "%s", message);
+     return FALSE;
+ }
++
++/* GIO on Windows may expose a symlink as a regular directory or file even
++ * with NOFOLLOW. Never recursively traverse a native reparse point on delete. */
++static inline gboolean
++nautilus_win32_remove_reparse_point (GFile        *file,
++                                      GCancellable *cancellable,
++                                      gboolean     *handled,
++                                      GError      **error)
++{
++    *handled = FALSE;
++    g_autofree char *path = g_file_get_path (file);
++    if (path == NULL)
++        return FALSE;
++    g_autofree gunichar2 *wide = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
++    if (wide == NULL)
++        return FALSE;
++    DWORD attrs = GetFileAttributesW ((LPCWSTR) wide);
++    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_REPARSE_POINT))
++        return FALSE;
++
++    *handled = TRUE;
++    if (g_cancellable_set_error_if_cancelled (cancellable, error))
++        return FALSE;
++    BOOL success = (attrs & FILE_ATTRIBUTE_DIRECTORY)
++        ? RemoveDirectoryW ((LPCWSTR) wide)
++        : DeleteFileW ((LPCWSTR) wide);
++    if (!success)
++    {
++        DWORD code = GetLastError ();
++        g_autofree char *message = g_win32_error_message (code);
++        g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", message);
++    }
++    return success != FALSE;
++}
+ #endif
+diff --git a/test/displayless/test-file-operations-link.c b/test/displayless/test-file-operations-link.c
+index f546d06..3754144 100644
+--- a/test/displayless/test-file-operations-link.c
++++ b/test/displayless/test-file-operations-link.c
+@@ -40,6 +40,33 @@ static void
+ assert_is_symlink_to (GFile       *link_location,
+                       const gchar *link_target)
+ {
++#ifdef G_OS_WIN32
++    /* Verify an actual NTFS symbolic-link reparse tag and target identity,
++     * rather than GIO's inaccurate Windows NOFOLLOW type. */
++    g_autofree char *link_path = g_file_get_path (link_location);
++    g_autofree gunichar2 *link_w = g_utf8_to_utf16 (link_path, -1, NULL, NULL, NULL);
++    g_autofree gunichar2 *target_w = g_utf8_to_utf16 (link_target, -1, NULL, NULL, NULL);
++    WIN32_FIND_DATAW data;
++    HANDLE find = FindFirstFileW ((LPCWSTR) link_w, &data);
++    g_assert_true (find != INVALID_HANDLE_VALUE);
++    FindClose (find);
++    g_assert_true ((data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0);
++    g_assert_cmphex (data.dwReserved0, ==, IO_REPARSE_TAG_SYMLINK);
++    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
++    HANDLE a = CreateFileW ((LPCWSTR) link_w, FILE_READ_ATTRIBUTES, share,
++                             NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
++    HANDLE b = CreateFileW ((LPCWSTR) target_w, FILE_READ_ATTRIBUTES, share,
++                             NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
++    g_assert_true (a != INVALID_HANDLE_VALUE && b != INVALID_HANDLE_VALUE);
++    BY_HANDLE_FILE_INFORMATION ai, bi;
++    g_assert_true (GetFileInformationByHandle (a, &ai));
++    g_assert_true (GetFileInformationByHandle (b, &bi));
++    CloseHandle (a);
++    CloseHandle (b);
++    g_assert_cmphex (ai.dwVolumeSerialNumber, ==, bi.dwVolumeSerialNumber);
++    g_assert_cmphex (ai.nFileIndexHigh, ==, bi.nFileIndexHigh);
++    g_assert_cmphex (ai.nFileIndexLow, ==, bi.nFileIndexLow);
++#else
+     g_autoptr (GError) error = NULL;
+     g_autoptr (GFileInfo) info = g_file_query_info (link_location,
+                                                     G_FILE_ATTRIBUTE_STANDARD_TYPE ","
+@@ -53,6 +80,7 @@ assert_is_symlink_to (GFile       *link_location,
+     g_assert_true (g_file_info_get_is_symlink (info));
+ 
+     g_assert_cmpstr (g_file_info_get_symlink_target (info), ==, link_target);
++#endif
+ }
+ 
+ static void
+diff --git a/test/test-utilities.c b/test/test-utilities.c
+index 0380943..a6b0340 100644
+--- a/test/test-utilities.c
++++ b/test/test-utilities.c
+@@ -14,6 +14,7 @@
+ #include <src/nautilus-file-undo-manager.h>
+ #include <src/nautilus-file-utilities.h>
+ #include <nautilus-thumbnails.h>
++#include <nautilus-win32-symlink.h>
+ 
+ #include <glycin.h>
+ 
+@@ -110,6 +111,16 @@ empty_directory_by_prefix (GFile *parent,
+ 
+         if (g_str_has_prefix (basename, prefix))
+         {
++#ifdef G_OS_WIN32
++            gboolean handled = FALSE;
++            res = nautilus_win32_remove_reparse_point (child, NULL, &handled, NULL);
++            if (handled)
++            {
++                g_assert_true (res);
++                g_file_enumerator_iterate (enumerator, NULL, &child, NULL, NULL);
++                continue;
++            }
++#endif
+             res = g_file_delete (child, NULL, NULL);
+             /* The directory is not empty */
+             if (!res)
+-- 
+2.56.1
+

@@ -381,3 +381,9 @@ upstream Meson options; Windows configure ещё не делался.
 - Actual executable started in UCRT64 and printed GNOME nautilus 51.2 via --version. No claim that a window was opened.
 - Development artifact, not standalone or signed: https://github.com/vld7wn/rwin/actions/runs/53135438115/artifacts/18399687859
 - 0020 binds each bookmark object to a fixed GFile at construction and serializes Windows writes, coalescing latest state. Test waits for pending changes before temporary-directory cleanup. Native verification pending.
+
+## 0021 — native link identity and reparse-aware deletion
+
+- Win32 test verifies IO_REPARSE_TAG_SYMLINK and actual volume/file ID of link and target via Win32 handles, rather than expecting Unix-like GIO file type. Existing test still asserts originals present after link/undo/redo.
+- Recursive delete and test cleanup remove the reparse object itself (RemoveDirectoryW/DeleteFileW); do not traverse it if removal fails. Check again before enumeration. Not a complete race-proof reparse audit; further NTFS copy/delete adversarial tests needed.
+- Linked development artifact now retains hidden source files listed in its checksum manifest; original source is verified against pinned tree and no secrets are copied.
