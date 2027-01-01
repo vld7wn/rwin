@@ -1,0 +1,916 @@
+diff --git a/meson.build b/meson.build
+index 7d04416..8b9d3f3 100644
+--- a/meson.build
++++ b/meson.build
+@@ -146,7 +146,11 @@ else
+   libportal = dependency('libportal', version: '>= 0.7')
+   libportal_gtk4 = dependency('libportal-gtk4', version: '>= 0.5')
+ endif
+-tinysparql = dependency('tinysparql-3.0', version: '>= 3.8')
++if host_machine.system() == 'windows'
++  tinysparql = declare_dependency()
++else
++  tinysparql = dependency('tinysparql-3.0', version: '>= 3.8')
++endif
+ icu_dep = dependency('icu-uc', version: '>=56')
+ icu_i18n_dep = dependency('icu-i18n', version: '>=56')
+ 
+diff --git a/po/ru.po b/po/ru.po
+index 0f68a1a..a677b24 100644
+--- a/po/ru.po
++++ b/po/ru.po
+@@ -7150,3 +7150,6 @@ msgstr "_Свойства Windows"
+ 
+ msgid "Could not open Windows properties"
+ msgstr "Не удалось открыть свойства Windows"
++
++msgid "Could not update favorites"
++msgstr "Не удалось обновить избранное"
+diff --git a/src/meson.build b/src/meson.build
+index a439da1..7c6ba69 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -153,7 +153,6 @@ libnautilus_sources = [
+   'nautilus-list-base.h',
+   'nautilus-list-view.c',
+   'nautilus-list-view.h',
+-  'nautilus-localsearch-utilities.c',
+   'nautilus-localsearch-utilities.h',
+   'nautilus-location-banner.c',
+   'nautilus-location-entry.c',
+@@ -222,7 +221,6 @@ libnautilus_sources = [
+   'nautilus-search-directory-file.h',
+   'nautilus-search-engine.c',
+   'nautilus-search-engine.h',
+-  'nautilus-search-engine-localsearch.c',
+   'nautilus-search-engine-localsearch.h',
+   'nautilus-search-engine-model.c',
+   'nautilus-search-engine-model.h',
+@@ -249,7 +247,6 @@ libnautilus_sources = [
+   'nautilus-star-cell.h',
+   'nautilus-starred-directory.c',
+   'nautilus-starred-directory.h',
+-  'nautilus-tag-manager.c',
+   'nautilus-tag-manager.h',
+   'nautilus-thumbnails.c',
+   'nautilus-thumbnails.h',
+@@ -298,6 +295,21 @@ if host_machine.system() != 'windows'
+   ]
+ endif
+ 
++if host_machine.system() == 'windows'
++  libnautilus_sources += [
++    'nautilus-tag-manager-win32.c',
++    'nautilus-localsearch-utilities-win32.c',
++    'nautilus-win32-star-store.c',
++    'nautilus-win32-star-store.h',
++  ]
++else
++  libnautilus_sources += [
++    'nautilus-tag-manager.c',
++    'nautilus-localsearch-utilities.c',
++    'nautilus-search-engine-localsearch.c',
++  ]
++endif
++
+ nautilus_deps = [
+   cloudproviders,
+   config_h,
+diff --git a/src/nautilus-batch-rename-utilities.c b/src/nautilus-batch-rename-utilities.c
+index 3cbd934..2f48373 100644
+--- a/src/nautilus-batch-rename-utilities.c
++++ b/src/nautilus-batch-rename-utilities.c
+@@ -27,7 +27,9 @@
+ #include <gtk/gtk.h>
+ #include <string.h>
+ #include <stdarg.h>
++#ifndef G_OS_WIN32
+ #include <tinysparql.h>
++#endif
+ 
+ typedef struct
+ {
+@@ -61,9 +63,11 @@ enum
+     URL_INDEX,
+ } QueryMetadata;
+ 
++#ifndef G_OS_WIN32
+ static void on_cursor_callback (GObject      *object,
+                                 GAsyncResult *result,
+                                 gpointer      user_data);
++#endif
+ 
+ void
+ string_free (gpointer mem)
+@@ -560,6 +564,7 @@ nautilus_batch_rename_dialog_sort (GList      *selection,
+     return selection;
+ }
+ 
++#ifndef G_OS_WIN32
+ static void
+ cursor_next (QueryData           *query_data,
+              TrackerSparqlCursor *cursor)
+@@ -803,11 +808,29 @@ batch_rename_dialog_query_callback (GObject      *object,
+     }
+ }
+ 
++#endif
++
+ void
+ check_metadata_for_selection (NautilusBatchRenameDialog *dialog,
+                               GList                     *selection,
+                               GCancellable              *cancellable)
+ {
++#ifdef G_OS_WIN32
++    /* Keep basic rename/numbering functional. Metadata tags requiring the
++     * desktop index remain unavailable, not fabricated. */
++    gboolean has_metadata[G_N_ELEMENTS (metadata_tags_constants)] = {FALSE};
++    GHashTable *selection_metadata = g_hash_table_new_full (NULL, NULL,
++                                                            (GDestroyNotify) nautilus_file_unref,
++                                                            file_metadata_free);
++    for (GList *l = selection; l != NULL; l = l->next)
++    {
++        NautilusFile *file = l->data;
++        FileMetadata *metadata = g_new0 (FileMetadata, 1);
++        metadata->file = file;
++        g_hash_table_insert (selection_metadata, nautilus_file_ref (file), metadata);
++    }
++    nautilus_batch_rename_dialog_query_finished (dialog, NULL, selection_metadata, has_metadata);
++#else
+     TrackerSparqlConnection *connection;
+     g_autoptr (GString) query = NULL;
+     GList *l;
+@@ -907,6 +930,7 @@ check_metadata_for_selection (NautilusBatchRenameDialog *dialog,
+                                            cancellable,
+                                            batch_rename_dialog_query_callback,
+                                            query_data);
++#endif
+ }
+ 
+ GList *
+diff --git a/src/nautilus-file-undo-operations.c b/src/nautilus-file-undo-operations.c
+index 4db2fa8..50308cd 100644
+--- a/src/nautilus-file-undo-operations.c
++++ b/src/nautilus-file-undo-operations.c
+@@ -1427,7 +1427,13 @@ on_undo_starred_tags_updated (GObject      *object,
+     task = user_data;
+     g_clear_object (&task);
+ 
++#ifdef G_OS_WIN32
++    g_autoptr (GError) error = NULL;
++    g_task_propagate_boolean (G_TASK (res), &error);
++    file_undo_info_operation_callback (NULL, NULL, error, undo_info);
++#else
+     file_undo_info_operation_callback (NULL, NULL, NULL, undo_info);
++#endif
+ }
+ 
+ static void
+diff --git a/src/nautilus-localsearch-utilities-win32.c b/src/nautilus-localsearch-utilities-win32.c
+new file mode 100644
+index 0000000..36d3574
+--- /dev/null
++++ b/src/nautilus-localsearch-utilities-win32.c
+@@ -0,0 +1,27 @@
++/* Windows does not run the GNOME LocalSearch daemon.
++ * The original Nautilus simple GIO folder search remains available.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#include "nautilus-localsearch-utilities.h"
++
++void
++nautilus_localsearch_setup_miner_fs_connection (void)
++{
++}
++
++void
++nautilus_localsearch_setup_host_miner_fs_connection_sync (void)
++{
++}
++
++gboolean
++nautilus_localsearch_directory_is_tracked (GFile *directory)
++{
++    return FALSE;
++}
++
++gboolean
++nautilus_localsearch_directory_is_single (GFile *directory)
++{
++    return FALSE;
++}
+diff --git a/src/nautilus-localsearch-utilities.h b/src/nautilus-localsearch-utilities.h
+index 6e87d7e..5cb0006 100644
+--- a/src/nautilus-localsearch-utilities.h
++++ b/src/nautilus-localsearch-utilities.h
+@@ -22,9 +22,10 @@
+ #pragma once
+ 
+ #include <gio/gio.h>
++#ifndef G_OS_WIN32
+ #include <tinysparql.h>
+-
+ TrackerSparqlConnection * nautilus_localsearch_get_miner_fs_connection (GError **error);
++#endif
+ void nautilus_localsearch_setup_miner_fs_connection (void);
+ 
+ /* nautilus_localsearch_setup_host_miner_fs_connection_sync() is for testing purposes only */
+diff --git a/src/nautilus-query-editor.c b/src/nautilus-query-editor.c
+index cc189ac..1106992 100644
+--- a/src/nautilus-query-editor.c
++++ b/src/nautilus-query-editor.c
+@@ -166,14 +166,18 @@ real_update_search_information (SearchInfoData *search_info_data)
+         adw_status_page_set_title (ADW_STATUS_PAGE (editor->status_page),
+                                    _("Folder Not in Search Locations"));
+         gtk_widget_set_visible (editor->search_info_button, TRUE);
++#ifndef G_OS_WIN32
+         gtk_widget_set_visible (editor->search_settings_button, TRUE);
++#endif
+     }
+     else if (nautilus_localsearch_directory_is_single (editor->location))
+     {
+         adw_status_page_set_title (ADW_STATUS_PAGE (editor->status_page),
+                                    _("Limited Search in this Folder"));
+         gtk_widget_set_visible (editor->search_info_button, TRUE);
++#ifndef G_OS_WIN32
+         gtk_widget_set_visible (editor->search_settings_button, TRUE);
++#endif
+ 
+ 
+         /* Subfolders are disabled */
+diff --git a/src/nautilus-search-engine.c b/src/nautilus-search-engine.c
+index 9fbe17a..e805339 100644
+--- a/src/nautilus-search-engine.c
++++ b/src/nautilus-search-engine.c
+@@ -268,8 +268,10 @@ nautilus_search_engine_set_search_type (NautilusSearchEngine *self,
+ 
+     self->search_type = search_type;
+ 
++#ifndef G_OS_WIN32
+     setup_provider (self, &self->localsearch, NAUTILUS_SEARCH_TYPE_LOCALSEARCH,
+                     (CreateFunc) nautilus_search_engine_localsearch_new);
++#endif
+     setup_provider (self, &self->model, NAUTILUS_SEARCH_TYPE_MODEL,
+                     (CreateFunc) nautilus_search_engine_model_new);
+     setup_provider (self, &self->recent, NAUTILUS_SEARCH_TYPE_RECENT,
+diff --git a/src/nautilus-star-cell.c b/src/nautilus-star-cell.c
+index d0f703c..4f14965 100644
+--- a/src/nautilus-star-cell.c
++++ b/src/nautilus-star-cell.c
+@@ -45,7 +45,9 @@ toggle_star (NautilusStarCell *self)
+                                            (GAsyncReadyCallback) nautilus_tag_manager_announce_unstarred_cb,
+                                            self->star,
+                                            NULL);
++#ifndef G_OS_WIN32
+         gtk_widget_remove_css_class (GTK_WIDGET (self->star), "starred");
++#endif
+     }
+     else
+     {
+@@ -55,8 +57,22 @@ toggle_star (NautilusStarCell *self)
+                                          (GAsyncReadyCallback) nautilus_tag_manager_announce_starred_cb,
+                                          self->star,
+                                          NULL);
++#ifndef G_OS_WIN32
+         gtk_widget_add_css_class (GTK_WIDGET (self->star), "starred");
++#endif
+     }
++#ifdef G_OS_WIN32
++    /* The local transaction has finished. Render the committed state, not
++     * the requested one, if saving failed. */
++    if (nautilus_tag_manager_file_is_starred (tag_manager, uri))
++    {
++        gtk_widget_add_css_class (GTK_WIDGET (self->star), "starred");
++    }
++    else
++    {
++        gtk_widget_remove_css_class (GTK_WIDGET (self->star), "starred");
++    }
++#endif
+     gtk_widget_add_css_class (GTK_WIDGET (self->star), "interacted");
+ }
+ 
+diff --git a/src/nautilus-tag-manager-win32.c b/src/nautilus-tag-manager-win32.c
+new file mode 100644
+index 0000000..a191891
+--- /dev/null
++++ b/src/nautilus-tag-manager-win32.c
+@@ -0,0 +1,254 @@
++/*
++ * Windows backend for Nautilus' original tag manager interface.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#define G_LOG_DOMAIN "nautilus-tag-manager"
++#include "config.h"
++#include "nautilus-tag-manager.h"
++#include "nautilus-file.h"
++#include "nautilus-file-undo-manager.h"
++#include "nautilus-file-undo-operations.h"
++#include "nautilus-win32-star-store.h"
++#include <glib/gi18n.h>
++
++struct _NautilusTagManager
++{
++    GObject object;
++    NautilusWin32StarStore *store;
++};
++
++G_DEFINE_FINAL_TYPE (NautilusTagManager, nautilus_tag_manager, G_TYPE_OBJECT)
++static NautilusTagManager *singleton;
++static gboolean make_dummy_instance;
++
++static void
++nautilus_tag_manager_finalize (GObject *object)
++{
++    NautilusTagManager *self = NAUTILUS_TAG_MANAGER (object);
++    nautilus_win32_star_store_free (self->store);
++    G_OBJECT_CLASS (nautilus_tag_manager_parent_class)->finalize (object);
++}
++
++static void
++nautilus_tag_manager_class_init (NautilusTagManagerClass *klass)
++{
++    G_OBJECT_CLASS (klass)->finalize = nautilus_tag_manager_finalize;
++    g_signal_new ("starred-changed", NAUTILUS_TYPE_TAG_MANAGER,
++                  G_SIGNAL_RUN_LAST, 0, NULL, NULL,
++                  g_cclosure_marshal_VOID__POINTER, G_TYPE_NONE, 1, G_TYPE_POINTER);
++}
++
++static void
++nautilus_tag_manager_init (NautilusTagManager *self)
++{
++    g_autofree char *path = NULL;
++    g_autoptr (GError) error = NULL;
++    if (!make_dummy_instance)
++    {
++        path = g_build_filename (g_get_user_data_dir (), "RustExplorer", "favorites.ini", NULL);
++    }
++    self->store = nautilus_win32_star_store_new (path, &error);
++    if (self->store == NULL)
++    {
++        g_warning ("Unable to load favorites; existing store left unchanged: %s", error->message);
++    }
++}
++
++NautilusTagManager *
++nautilus_tag_manager_new (void)
++{
++    if (singleton != NULL)
++    {
++        return g_object_ref (singleton);
++    }
++    singleton = g_object_new (NAUTILUS_TYPE_TAG_MANAGER, NULL);
++    g_object_add_weak_pointer (G_OBJECT (singleton), (gpointer) &singleton);
++    return singleton;
++}
++
++NautilusTagManager *
++nautilus_tag_manager_new_dummy (void)
++{
++    make_dummy_instance = TRUE;
++    NautilusTagManager *manager = nautilus_tag_manager_new ();
++    make_dummy_instance = FALSE;
++    return manager;
++}
++
++NautilusTagManager *
++nautilus_tag_manager_get (void)
++{
++    return singleton;
++}
++
++GList *
++nautilus_tag_manager_get_starred_files (NautilusTagManager *self)
++{
++    if (self->store == NULL)
++    {
++        return NULL;
++    }
++    g_autoptr (GPtrArray) files = nautilus_win32_star_store_list (self->store);
++    GList *result = NULL;
++    for (guint i = 0; i < files->len; ++i)
++    {
++        result = g_list_prepend (result, nautilus_file_get (g_ptr_array_index (files, i)));
++    }
++    return result;
++}
++
++gboolean
++nautilus_tag_manager_file_is_starred (NautilusTagManager *self,
++                                      const gchar *file_uri)
++{
++    if (self == NULL || self->store == NULL || file_uri == NULL)
++    {
++        return FALSE;
++    }
++    g_autoptr (GFile) file = g_file_new_for_uri (file_uri);
++    return nautilus_win32_star_store_contains (self->store, file);
++}
++
++gboolean
++nautilus_tag_manager_can_star_contents (NautilusTagManager *self,
++                                        GFile *directory)
++{
++    return self != NULL && self->store != NULL && g_file_is_native (directory);
++}
++
++gboolean
++nautilus_tag_manager_can_star_location (NautilusTagManager *self,
++                                        GFile *directory)
++{
++    return nautilus_tag_manager_can_star_contents (self, directory);
++}
++
++static GList *
++changed_files (GPtrArray *locations)
++{
++    GList *files = NULL;
++    for (guint i = 0; i < locations->len; ++i)
++    {
++        files = g_list_prepend (files, nautilus_file_get (g_ptr_array_index (locations, i)));
++    }
++    return files;
++}
++
++static void
++change_stars (NautilusTagManager *self,
++              GObject *object,
++              GList *selection,
++              GAsyncReadyCallback callback,
++              gpointer user_data,
++              GCancellable *cancellable,
++              gboolean starred)
++{
++    g_autoptr (GTask) task = g_task_new (object, cancellable, callback, user_data);
++    if (g_task_return_error_if_cancelled (task))
++    {
++        return;
++    }
++    if (self == NULL || self->store == NULL)
++    {
++        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED,
++                                 "Favorites storage unavailable");
++        return;
++    }
++
++    g_autoptr (GPtrArray) locations = g_ptr_array_new_with_free_func (g_object_unref);
++    for (GList *l = selection; l != NULL; l = l->next)
++    {
++        g_ptr_array_add (locations, nautilus_file_get_location (NAUTILUS_FILE (l->data)));
++    }
++
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GPtrArray) changed = NULL;
++    /* Serialize changes on the main context. After committing, cancellation
++     * must not report a failure for an operation already made durable. */
++    g_task_set_check_cancellable (task, FALSE);
++    if (!nautilus_win32_star_store_set (self->store, locations, starred, &changed, &error))
++    {
++        g_warning ("Could not update favorites: %s", error->message);
++        g_task_return_error (task, g_steal_pointer (&error));
++        return;
++    }
++    GList *files = changed_files (changed);
++    if (files != NULL)
++    {
++        if (!nautilus_file_undo_manager_is_operating ())
++        {
++            NautilusFileUndoInfo *undo_info = nautilus_file_undo_info_starred_new (files, starred);
++            nautilus_file_undo_manager_set_action (undo_info);
++            g_object_unref (undo_info);
++        }
++        g_signal_emit_by_name (self, "starred-changed", files);
++        nautilus_file_list_free (files);
++    }
++    g_task_return_boolean (task, TRUE);
++}
++
++void
++nautilus_tag_manager_star_files (NautilusTagManager *self, GObject *object,
++                                 GList *selection, GAsyncReadyCallback callback,
++                                 gpointer user_data, GCancellable *cancellable)
++{
++    change_stars (self, object, selection, callback, user_data, cancellable, TRUE);
++}
++
++void
++nautilus_tag_manager_unstar_files (NautilusTagManager *self, GObject *object,
++                                   GList *selection, GAsyncReadyCallback callback,
++                                   gpointer user_data, GCancellable *cancellable)
++{
++    change_stars (self, object, selection, callback, user_data, cancellable, FALSE);
++}
++
++static void
++announce_result (GAsyncResult *result, gpointer user_data, const char *success_message)
++{
++    g_autoptr (GError) error = NULL;
++    const char *message = g_task_propagate_boolean (G_TASK (result), &error)
++                          ? success_message : _("Could not update favorites");
++    if (GTK_IS_ACCESSIBLE (user_data))
++    {
++        gtk_accessible_announce (GTK_ACCESSIBLE (user_data), message,
++                                 GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
++    }
++}
++
++void
++nautilus_tag_manager_announce_starred_cb (GObject *object,
++                                          GAsyncResult *result, gpointer user_data)
++{
++    announce_result (result, user_data, _("starred"));
++}
++
++void
++nautilus_tag_manager_announce_unstarred_cb (GObject *object,
++                                            GAsyncResult *result, gpointer user_data)
++{
++    announce_result (result, user_data, _("unstarred"));
++}
++
++void
++nautilus_tag_manager_update_moved_uris (NautilusTagManager *self,
++                                        GFile *src, GFile *dest)
++{
++    if (self == NULL || self->store == NULL)
++    {
++        return;
++    }
++    g_autoptr (GPtrArray) changed = NULL;
++    g_autoptr (GError) error = NULL;
++    if (!nautilus_win32_star_store_move (self->store, src, dest, &changed, &error))
++    {
++        g_warning ("Unable to relocate favorites: %s", error->message);
++        return;
++    }
++    GList *files = changed_files (changed);
++    if (files != NULL)
++    {
++        g_signal_emit_by_name (self, "starred-changed", files);
++        nautilus_file_list_free (files);
++    }
++}
+diff --git a/src/nautilus-win32-star-store.c b/src/nautilus-win32-star-store.c
+new file mode 100644
+index 0000000..e204753
+--- /dev/null
++++ b/src/nautilus-win32-star-store.c
+@@ -0,0 +1,291 @@
++/* Persistent, local, non-indexing star store for Nautilus on Windows.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#include "nautilus-win32-star-store.h"
++#include <glib/gstdio.h>
++
++struct _NautilusWin32StarStore
++{
++    char *path;
++    GHashTable *files;
++};
++
++static GHashTable *
++new_set (void)
++{
++    return g_hash_table_new_full (g_file_hash, (GEqualFunc) g_file_equal,
++                                  g_object_unref, NULL);
++}
++
++static GHashTable *
++copy_set (GHashTable *original)
++{
++    GHashTable *copy = new_set ();
++    GHashTableIter iter;
++    gpointer key;
++    g_hash_table_iter_init (&iter, original);
++    while (g_hash_table_iter_next (&iter, &key, NULL))
++    {
++        g_hash_table_add (copy, g_object_ref (key));
++    }
++    return copy;
++}
++
++static GPtrArray *
++new_list (void)
++{
++    return g_ptr_array_new_with_free_func (g_object_unref);
++}
++
++NautilusWin32StarStore *
++nautilus_win32_star_store_new (const char *path,
++                              GError **error)
++{
++    g_autoptr (NautilusWin32StarStore) store = g_new0 (NautilusWin32StarStore, 1);
++    store->files = new_set ();
++    store->path = g_strdup (path);
++    if (path == NULL)
++    {
++        return g_steal_pointer (&store);
++    }
++
++    g_autoptr (GKeyFile) keyfile = g_key_file_new ();
++    g_autoptr (GError) local_error = NULL;
++    if (!g_key_file_load_from_file (keyfile, path, G_KEY_FILE_NONE, &local_error))
++    {
++        if (g_error_matches (local_error, G_FILE_ERROR, G_FILE_ERROR_NOENT))
++        {
++            return g_steal_pointer (&store);
++        }
++        g_propagate_error (error, g_steal_pointer (&local_error));
++        return NULL;
++    }
++
++    gint version = g_key_file_get_integer (keyfile, "Stars", "Version", &local_error);
++    if (local_error != NULL || version != 1)
++    {
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
++                             "Invalid or unsupported favorites file");
++        return NULL;
++    }
++    gsize length = 0;
++    g_auto (GStrv) uris = g_key_file_get_string_list (keyfile, "Stars", "Uris",
++                                                     &length, &local_error);
++    if (local_error != NULL)
++    {
++        g_propagate_error (error, g_steal_pointer (&local_error));
++        return NULL;
++    }
++    for (gsize i = 0; i < length; ++i)
++    {
++        if (!g_uri_is_valid (uris[i], G_URI_FLAGS_ENCODED, NULL))
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
++                                 "Invalid favorite URI");
++            return NULL;
++        }
++        g_autoptr (GFile) file = g_file_new_for_uri (uris[i]);
++        if (!g_file_is_native (file))
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
++                                 "Non-local favorite in Windows store");
++            return NULL;
++        }
++        g_hash_table_add (store->files, g_steal_pointer (&file));
++    }
++    return g_steal_pointer (&store);
++}
++
++void
++nautilus_win32_star_store_free (NautilusWin32StarStore *store)
++{
++    if (store != NULL)
++    {
++        g_hash_table_unref (store->files);
++        g_free (store->path);
++        g_free (store);
++    }
++}
++
++gboolean
++nautilus_win32_star_store_contains (NautilusWin32StarStore *store,
++                                   GFile *file)
++{
++    return g_hash_table_contains (store->files, file);
++}
++
++GPtrArray *
++nautilus_win32_star_store_list (NautilusWin32StarStore *store)
++{
++    GPtrArray *list = new_list ();
++    GHashTableIter iter;
++    gpointer key;
++    g_hash_table_iter_init (&iter, store->files);
++    while (g_hash_table_iter_next (&iter, &key, NULL))
++    {
++        g_ptr_array_add (list, g_object_ref (key));
++    }
++    return list;
++}
++
++static gint
++compare_uris (gconstpointer a, gconstpointer b)
++{
++    return g_strcmp0 (*(char *const *) a, *(char *const *) b);
++}
++
++static gboolean
++publish (NautilusWin32StarStore *store,
++         GHashTable *next,
++         GError **error)
++{
++    if (store->path != NULL)
++    {
++        g_autoptr (GKeyFile) keyfile = g_key_file_new ();
++        g_autoptr (GPtrArray) uris = g_ptr_array_new_with_free_func (g_free);
++        GHashTableIter iter;
++        gpointer key;
++        g_hash_table_iter_init (&iter, next);
++        while (g_hash_table_iter_next (&iter, &key, NULL))
++        {
++            g_ptr_array_add (uris, g_file_get_uri (key));
++        }
++        g_ptr_array_sort (uris, compare_uris);
++        g_key_file_set_integer (keyfile, "Stars", "Version", 1);
++        g_ptr_array_add (uris, NULL);
++        g_key_file_set_string_list (keyfile, "Stars", "Uris",
++                                    (const gchar *const *) uris->pdata, uris->len - 1);
++        gsize length = 0;
++        g_autofree char *data = g_key_file_to_data (keyfile, &length, NULL);
++        g_autofree char *parent = g_path_get_dirname (store->path);
++        if (g_mkdir_with_parents (parent, 0700) != 0)
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                                 "Could not create favorites directory");
++            return FALSE;
++        }
++        if (!g_file_set_contents_full (store->path, data, length,
++                                       G_FILE_SET_CONTENTS_CONSISTENT | G_FILE_SET_CONTENTS_DURABLE,
++                                       0600, error))
++        {
++            return FALSE;
++        }
++    }
++    g_hash_table_unref (store->files);
++    store->files = g_hash_table_ref (next);
++    return TRUE;
++}
++
++gboolean
++nautilus_win32_star_store_set (NautilusWin32StarStore *store,
++                              GPtrArray *files,
++                              gboolean starred,
++                              GPtrArray **changed,
++                              GError **error)
++{
++    g_autoptr (GHashTable) next = copy_set (store->files);
++    g_autoptr (GPtrArray) updates = new_list ();
++    if (changed != NULL)
++    {
++        *changed = NULL;
++    }
++    for (guint i = 0; i < files->len; ++i)
++    {
++        GFile *file = g_ptr_array_index (files, i);
++        if (!g_file_is_native (file))
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                                 "Only local favorites are supported");
++            return FALSE;
++        }
++        gboolean exists = g_hash_table_contains (next, file);
++        if (exists == starred)
++        {
++            continue;
++        }
++        if (starred)
++        {
++            g_hash_table_add (next, g_object_ref (file));
++        }
++        else
++        {
++            g_hash_table_remove (next, file);
++        }
++        g_ptr_array_add (updates, g_object_ref (file));
++    }
++    if (updates->len > 0 && !publish (store, next, error))
++    {
++        return FALSE;
++    }
++    if (changed != NULL)
++    {
++        *changed = g_steal_pointer (&updates);
++    }
++    return TRUE;
++}
++
++gboolean
++nautilus_win32_star_store_move (NautilusWin32StarStore *store,
++                               GFile *source,
++                               GFile *destination,
++                               GPtrArray **changed,
++                               GError **error)
++{
++    g_autoptr (GHashTable) next = copy_set (store->files);
++    g_autoptr (GPtrArray) updates = new_list ();
++    g_autoptr (GPtrArray) replacements = new_list ();
++    if (changed != NULL)
++    {
++        *changed = NULL;
++    }
++    GHashTableIter iter;
++    gpointer key;
++    g_hash_table_iter_init (&iter, store->files);
++    while (g_hash_table_iter_next (&iter, &key, NULL))
++    {
++        GFile *old = key;
++        g_autoptr (GFile) replacement = NULL;
++        if (g_file_equal (source, old))
++        {
++            replacement = g_object_ref (destination);
++        }
++        else
++        {
++            g_autofree char *relative = g_file_get_relative_path (source, old);
++            if (relative != NULL)
++            {
++                replacement = g_file_resolve_relative_path (destination, relative);
++            }
++        }
++        if (replacement == NULL)
++        {
++            continue;
++        }
++        if (!g_file_is_native (replacement))
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                                 "Cannot relocate a local favorite to a non-local URI");
++            return FALSE;
++        }
++        /* Remove every old path before inserting any new ones: this also
++         * preserves collisions with a favorite already at the destination. */
++        g_hash_table_remove (next, old);
++        g_ptr_array_add (updates, g_object_ref (old));
++        g_ptr_array_add (replacements, g_steal_pointer (&replacement));
++    }
++    for (guint i = 0; i < replacements->len; ++i)
++    {
++        GFile *replacement = g_ptr_array_index (replacements, i);
++        g_hash_table_add (next, g_object_ref (replacement));
++        g_ptr_array_add (updates, g_object_ref (replacement));
++    }
++    if (updates->len > 0 && !publish (store, next, error))
++    {
++        return FALSE;
++    }
++    if (changed != NULL)
++    {
++        *changed = g_steal_pointer (&updates);
++    }
++    return TRUE;
++}
+diff --git a/src/nautilus-win32-star-store.h b/src/nautilus-win32-star-store.h
+new file mode 100644
+index 0000000..4dd46b9
+--- /dev/null
++++ b/src/nautilus-win32-star-store.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++
++typedef struct _NautilusWin32StarStore NautilusWin32StarStore;
++
++/* NULL path is an isolated in-memory test store. Non-NULL paths are loaded
++ * fail-closed; an unreadable or corrupt store must not be overwritten. */
++NautilusWin32StarStore *nautilus_win32_star_store_new (const char *path, GError **error);
++void nautilus_win32_star_store_free (NautilusWin32StarStore *store);
++G_DEFINE_AUTOPTR_CLEANUP_FUNC (NautilusWin32StarStore, nautilus_win32_star_store_free)
++
++gboolean nautilus_win32_star_store_contains (NautilusWin32StarStore *store, GFile *file);
++/* Array of owned GFile references. */
++GPtrArray *nautilus_win32_star_store_list (NautilusWin32StarStore *store);
++/* The set is published in memory only after successful persistent write.
++ * changed, when requested, receives references for actually changed files. */
++gboolean nautilus_win32_star_store_set (NautilusWin32StarStore *store,
++                                       GPtrArray *files, gboolean starred,
++                                       GPtrArray **changed, GError **error);
++gboolean nautilus_win32_star_store_move (NautilusWin32StarStore *store,
++                                        GFile *source, GFile *destination,
++                                        GPtrArray **changed, GError **error);
+diff --git a/test/displayless/meson.build b/test/displayless/meson.build
+index 6129173..8d76e19 100644
+--- a/test/displayless/meson.build
++++ b/test/displayless/meson.build
+@@ -1,4 +1,6 @@
+-tracker_sandbox = find_program('localsearch')
++if host_machine.system() != 'windows'
++  tracker_sandbox = find_program('localsearch')
++endif
+ 
+ tests = {
+   'test-bookmarks': {},
+@@ -15,15 +17,20 @@ tests = {
+   'test-filename-common-prefix': {},
+   'test-filename-utilities': {},
+   'test-nautilus-search-engine': {},
+-  'test-nautilus-search-engine-localsearch': {
+-    'suite': ['tracker'],
+-    'tracker': true,
+-  },
+   'test-nautilus-search-engine-model': {},
+   'test-nautilus-search-engine-simple': {},
+   'test-ui-utilities': {},
+ }
+ 
++if host_machine.system() != 'windows'
++  tests += {
++    'test-nautilus-search-engine-localsearch': {
++      'suite': ['tracker'],
++      'tracker': true,
++    },
++  }
++endif
++
+ foreach test_name, extra_args : tests
+   source = test_name + '.c'
+   suite = ['displayless'] + extra_args.get('suite', [])

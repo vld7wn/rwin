@@ -1,5 +1,5 @@
 # RustExplorer: Windows-порт Nautilus 51.2
-Дата: 01.01.2027. Контрольная точка исходников 0.3, не исполняемый релиз.
+Дата: 01.01.2027. Контрольная точка исходников 0.4, не исполняемый релиз.
 
 ## Исходная база
 
@@ -164,3 +164,27 @@ upstream Meson options; Windows configure ещё не делался.
 - Все 8 патчей применяются с нуля, 319/319 прежних переносимых проверок.
   Нативный вызов и GUI не проверены компиляцией или запуском.
 - Документация: https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shobjectproperties
+
+## Контрольная точка 0.4 — избранное и отделение LocalSearch
+
+- Патч 0009: новый backend оригинального интерфейса NautilusTagManager.
+  GLib GFile ключи, версионированный favorites.ini в пользовательском data
+  directory RustExplorer. Состояние в памяти публикуется только после
+  успешной замены файла; повреждённый или слишком новый формат не
+  перезаписывается. Dummy instance не пишет на диск.
+- Сохранены исходные сигналы starred-changed, Undo/Redo, список и кнопки.
+  Переименование/перемещение в Nautilus переводит также вложенные избранные
+  пути, без префиксных совпадений соседней папки; коллизии объединяются.
+  Устойчивый NTFS File ID и отслеживание внешних перемещений пока отсутствуют.
+  Нет многопроцессной синхронизации, запись небольшой базы синхронна.
+- Linux TinySPARQL и индекс LocalSearch сохранены без изменений на Linux.
+  В Win32 — оригинальный простой поиск GIO по папке и модель/Recent;
+  полнотекстовый индекс и медиа-метаданные пакетного переименования ещё не
+  реализованы. Не считаем такой поиск полноценной заменой LocalSearch.
+- 9 патчей применяются с нуля, 319/319 прежних тестов прошли.
+  Два новых GLib-теста (restart, Unicode, duplicate, move, empty store,
+  write failure, corruption) добавлены в CI, пока не проверены локально.
+- GitHub Actions run 53124716684: Linux portable passed. Windows setup
+  dependencies passed; preparation failed: MSYS Git removed the braces
+  in FETCH_HEAD^{commit}. Fixed using tag object inspection and exact
+  commit/tree verification, without removing integrity checks.

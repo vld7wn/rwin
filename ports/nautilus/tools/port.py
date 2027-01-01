@@ -22,6 +22,7 @@ PATCHES = (
     "0006-win32-drive-discovery.patch",
     "0007-win32-xdg-portal-split.patch",
     "0008-win32-native-file-properties.patch",
+    "0009-win32-persistent-favorites.patch",
 )
 EXPECTED_COMMIT = "e77b8eed669fa68aad6dc50d86e2f971fe591b67"
 EXPECTED_TREE = "1e3295f38644947223c54c4df55aed07494c8cc3"
@@ -91,9 +92,21 @@ def fetch():
                         "https://github.com/GNOME/nautilus.git", "refs/tags/51.2"], check=True)
         def git(*args):
             return subprocess.check_output(["git", "-C", str(repo), *args])
-        if git("rev-parse", "FETCH_HEAD^{commit}").decode().strip() != EXPECTED_COMMIT:
+        # Avoid revision-peeling braces in argv: MSYS2 git invoked from a
+        # native Windows Python can strip them during command-line conversion.
+        fetched = git("rev-parse", "FETCH_HEAD").decode().strip()
+        kind = git("cat-file", "-t", fetched).decode().strip()
+        if kind == "tag":
+            first_lines = git("cat-file", "-p", fetched).splitlines()[:2]
+            if len(first_lines) != 2 or first_lines[1] != b"type commit" or not first_lines[0].startswith(b"object "):
+                raise ValueError("unexpected upstream tag object")
+            fetched = first_lines[0].split()[1].decode("ascii")
+        elif kind != "commit":
+            raise ValueError("unexpected upstream object type")
+        if fetched != EXPECTED_COMMIT:
             raise ValueError("upstream tag does not resolve to the pinned commit")
-        if git("rev-parse", "FETCH_HEAD^{tree}").decode().strip() != EXPECTED_TREE:
+        first_line = git("cat-file", "-p", fetched).splitlines()[0]
+        if first_line != b"tree " + EXPECTED_TREE.encode("ascii"):
             raise ValueError("upstream Git tree differs from the pinned tree")
         source.mkdir()
         # Read names from the verified Git tree, and bytes directly from Git,
@@ -161,6 +174,21 @@ def test(compiler):
             subprocess.run([str(binary)], check=True)
 
 
+def test_glib(compiler):
+    import shlex
+    with tempfile.TemporaryDirectory(prefix="rustexplorer-glib-test-") as tmp:
+        source = prepare(Path(tmp) / "source")
+        flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "gio-2.0"], text=True))
+        libs = shlex.split(subprocess.check_output(["pkg-config", "--libs", "gio-2.0"], text=True))
+        binary = Path(tmp) / ("test-stars.exe" if os.name == "nt" else "test-stars")
+        subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
+                        "-I" + str(source / "src"), *flags,
+                        str(source / "src" / "nautilus-win32-star-store.c"),
+                        str(ROOT / "tests" / "test-win32-star-store.c"), *libs,
+                        "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
@@ -170,6 +198,8 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     t = subs.add_parser("test")
     t.add_argument("--cc", default=os.environ.get("CC", "gcc"))
+    t = subs.add_parser("test-glib")
+    t.add_argument("--cc", default=os.environ.get("CC", "gcc"))
     args = parser.parse_args()
     if args.command == "verify":
         verify()
@@ -177,8 +207,10 @@ def main():
         fetch()
     elif args.command == "prepare":
         print(f"Patched source: {prepare(args.out)}")
-    else:
+    elif args.command == "test":
         test(args.cc)
+    else:
+        test_glib(args.cc)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.3)
+# RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.4)
 
 This is the actual GNOME Files codebase, not another file-manager UI.
 It is an **initial source/patch checkpoint**, not an executable or a Windows build.
@@ -7,7 +7,7 @@ It is an **initial source/patch checkpoint**, not an executable or a Windows bui
 
 - `upstream/` — untouched Nautilus 51.2. All 565 Git blobs match the upstream commit.
 - `upstream-manifest.json` — original file names, modes, lengths and blob SHA-1 hashes.
-- `patches/` — eight ordered port patches (including the original three).
+- `patches/` — nine ordered port patches (including the original three).
 - `tools/port.py` — offline verification, non-overwriting preparation and host test.
 - `tests/` — portable Windows filename and logical-drive model tests.
 - `LICENSE` — GNU GPL version 3 text copied from upstream.
@@ -55,3 +55,11 @@ upstream files are never changed.
 Подробности: `../../docs/explorer/nautilus-port-audit.md`.
 
 Checkpoint 0.3 adds native Windows Properties through the system Shell; POSIX UID/GID and chmod editing is not mapped to Windows ACLs. The system Security page handles actual Windows permissions. Runtime Windows verification is pending.
+
+Checkpoint 0.4 replaces the Windows starred-file storage with a local, versioned
+GLib key file (single running instance, persistent across relaunch, move/rename
+and folder descendants as notified by Nautilus). No GNOME LocalSearch daemon
+or TinySPARQL is used on Windows. The original simple folder search remains;
+content index and media metadata facets are not implemented yet.
+Run `python3 tools/port.py test-glib` with GLib/GIO development files.
+These tests are queued in CI; not yet confirmed in the local environment.
