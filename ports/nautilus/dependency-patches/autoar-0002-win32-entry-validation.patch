@@ -1,0 +1,276 @@
+diff --git a/gnome-autoar/autoar-extractor.c b/gnome-autoar/autoar-extractor.c
+index de564d1..c565a4a 100644
+--- a/gnome-autoar/autoar-extractor.c
++++ b/gnome-autoar/autoar-extractor.c
+@@ -876,6 +876,73 @@ autoar_extractor_get_common_prefix (GList *files,
+   return prefix;
+ }
+ 
++#ifdef G_OS_WIN32
++/* Initial Win32 extraction supports ordinary local files/directories only.
++ * Never reinterpret archive POSIX objects or names as Windows devices/ADS. */
++static gboolean
++autoar_win32_validate_entry (AutoarExtractor *self,
++                             struct archive_entry *entry,
++                             const char *pathname)
++{
++  mode_t type = archive_entry_filetype (entry);
++  g_autofree char *converted = pathname != NULL ?
++      autoar_common_get_utf8_pathname (pathname) : NULL;
++  const char *name = converted != NULL ? converted : pathname;
++  if (name == NULL || !g_utf8_validate (name, -1, NULL) ||
++      !autoar_win32_archive_path_valid (name, type == AE_IFDIR) ||
++      archive_entry_hardlink (entry) != NULL ||
++      archive_entry_symlink (entry) != NULL ||
++      (type != AE_IFREG && type != AE_IFDIR && !(self->use_raw_format && type == 0))) {
++    self->error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME,
++                                       "Unsupported or unsafe Windows archive entry");
++    return FALSE;
++  }
++
++  g_auto (GStrv) components = g_strsplit_set (name, "/\\", -1);
++  for (guint i = 0; components[i] != NULL; ++i) {
++    glong units = 0;
++    g_autofree gunichar2 *wide = g_utf8_to_utf16 (components[i], -1, NULL, &units, NULL);
++    if (wide == NULL || units > 255) {
++      self->error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME,
++                                         "Windows archive name exceeds component limit");
++      return FALSE;
++    }
++  }
++  return TRUE;
++}
++
++/* Refuse existing junctions/symlinks and other reparse points before
++ * extraction/overwrite. This is a conservative check, not a race-proof
++ * privileged extraction sandbox; the preview runs as the current user. */
++static gboolean
++autoar_win32_check_destination (AutoarExtractor *self, GFile *dest)
++{
++  g_autoptr (GFile) current = g_object_ref (dest);
++  while (current != NULL) {
++    g_autofree char *path = g_file_get_path (current);
++    g_autofree gunichar2 *wide = path != NULL ? g_utf8_to_utf16 (path, -1, NULL, NULL, NULL) : NULL;
++    if (wide == NULL)
++      goto unsupported;
++    DWORD attrs = GetFileAttributesW ((LPCWSTR)wide);
++    if (attrs == INVALID_FILE_ATTRIBUTES) {
++      DWORD error = GetLastError ();
++      if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
++        goto unsupported;
++    } else if (attrs & FILE_ATTRIBUTE_REPARSE_POINT)
++      goto unsupported;
++    GFile *parent = g_file_get_parent (current);
++    g_object_unref (current);
++    current = parent;
++  }
++  return TRUE;
++
++unsupported:
++  self->error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                                     "Windows archive extraction requires non-reparse local destinations");
++  return FALSE;
++}
++#endif
++
+ static GFile*
+ autoar_extractor_do_sanitize_pathname (AutoarExtractor *self,
+                                        const char      *pathname_bytes)
+@@ -1032,6 +1099,7 @@ autoar_extractor_do_write_entry (AutoarExtractor      *self,
+                                       archive_entry_mtime_nsec (entry) / 1000);
+   }
+ 
++#ifndef G_OS_WIN32
+   /* user */
+   {
+     guint32 uid;
+@@ -1095,6 +1163,7 @@ autoar_extractor_do_write_entry (AutoarExtractor      *self,
+   g_file_info_set_attribute_uint32 (info,
+                                     G_FILE_ATTRIBUTE_UNIX_MODE,
+                                     archive_entry_perm (entry));
++#endif
+ 
+ #ifdef HAVE_LINK
+   if (hardlink != NULL) {
+@@ -1700,15 +1769,21 @@ autoar_extractor_step_scan_toplevel (AutoarExtractor *self)
+     }
+ 
+     pathname = archive_entry_pathname (entry);
+-    utf8_pathname = autoar_common_get_utf8_pathname (pathname);
++    utf8_pathname = pathname != NULL ? autoar_common_get_utf8_pathname (pathname) : NULL;
+     symlink_pathname = archive_entry_symlink (entry);
+     hardlink_pathname = archive_entry_hardlink (entry);
+ 
+     /* The raw format usually doesn't propagate file name and the generic "data"
+      * string is returned instead. Let's use source basename in that case.
+      */
+-    if (self->use_raw_format && g_str_equal (pathname, "data"))
++    if (self->use_raw_format && g_strcmp0 (pathname, "data") == 0)
+       pathname = autoar_common_get_basename_remove_extension (self->source_basename);
++#ifdef G_OS_WIN32
++    if (!autoar_win32_validate_entry (self, entry, pathname)) {
++      archive_read_free (a);
++      return;
++    }
++#endif
+ 
+     g_debug ("autoar_extractor_step_scan_toplevel: %d: pathname = %s%s%s%s%s%s%s",
+              self->total_files, pathname,
+@@ -1902,8 +1977,14 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
+     /* The raw format usually doesn't propagate file name and the generic "data"
+      * string is returned instead. Let's use source basename in that case.
+      */
+-    if (self->use_raw_format && g_str_equal (pathname, "data"))
++    if (self->use_raw_format && g_strcmp0 (pathname, "data") == 0)
+       pathname = autoar_common_get_basename_remove_extension (self->source_basename);
++#ifdef G_OS_WIN32
++    if (!autoar_win32_validate_entry (self, entry, pathname)) {
++      archive_read_free (a);
++      return;
++    }
++#endif
+ 
+     extracted_filename =
+       autoar_extractor_do_sanitize_pathname (self, pathname);
+@@ -1913,6 +1994,13 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
+         autoar_extractor_do_sanitize_pathname (self, hardlink);
+     }
+ 
++#ifdef G_OS_WIN32
++    if (!autoar_win32_check_destination (self, extracted_filename)) {
++      archive_read_free (a);
++      return;
++    }
++#endif
++
+     /* Attempt to solve any name conflict before doing any operations */
+     file_conflict = autoar_extractor_check_file_conflict (self,
+                                                           extracted_filename,
+@@ -1946,6 +2034,12 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
+           /* It is expected that this will fail for non-empty directories to
+            * prevent data loss.
+            */
++#ifdef G_OS_WIN32
++          if (!autoar_win32_check_destination (self, extracted_filename)) {
++            archive_read_free (a);
++            return;
++          }
++#endif
+           g_file_delete (extracted_filename, self->cancellable, &self->error);
+           if (self->error != NULL) {
+             archive_read_free (a);
+@@ -1984,6 +2078,12 @@ autoar_extractor_step_extract (AutoarExtractor *self) {
+       continue;
+     }
+ 
++#ifdef G_OS_WIN32
++    if (!autoar_win32_check_destination (self, extracted_filename)) {
++      archive_read_free (a);
++      return;
++    }
++#endif
+     autoar_extractor_do_write_entry (self, a, entry,
+                                      extracted_filename, hardlink_filename);
+ 
+diff --git a/gnome-autoar/autoar-win32-entry.h b/gnome-autoar/autoar-win32-entry.h
+new file mode 100644
+index 0000000..e81825d
+--- /dev/null
++++ b/gnome-autoar/autoar-win32-entry.h
+@@ -0,0 +1,96 @@
++/* Windows archive pathname restrictions. SPDX-License-Identifier: LGPL-2.1-or-later */
++#ifndef AUTOAR_WIN32_ENTRY_H
++#define AUTOAR_WIN32_ENTRY_H
++
++#include <stddef.h>
++#include <stdbool.h>
++
++static inline unsigned char
++autoar_win32_upper (unsigned char ch)
++{
++  return ch >= 'a' && ch <= 'z' ? (unsigned char)(ch - 'a' + 'A') : ch;
++}
++
++static inline bool
++autoar_win32_ascii_equal (const char *name, size_t length, const char *uppercase)
++{
++  size_t i = 0;
++  while (i < length && uppercase[i] && autoar_win32_upper ((unsigned char)name[i]) == (unsigned char)uppercase[i])
++    ++i;
++  return i == length && uppercase[i] == '\0';
++}
++
++static inline bool
++autoar_win32_reserved (const char *name, size_t len)
++{
++  size_t base = 0;
++  while (base < len && name[base] != '.')
++    ++base;
++  /* Windows also recognizes device aliases with spaces before an extension. */
++  while (base > 0 && name[base - 1] == ' ')
++    --base;
++  if (autoar_win32_ascii_equal (name, base, "CON") ||
++      autoar_win32_ascii_equal (name, base, "PRN") ||
++      autoar_win32_ascii_equal (name, base, "AUX") ||
++      autoar_win32_ascii_equal (name, base, "NUL") ||
++      autoar_win32_ascii_equal (name, base, "CONIN$") ||
++      autoar_win32_ascii_equal (name, base, "CONOUT$") ||
++      autoar_win32_ascii_equal (name, base, "CLOCK$"))
++    return true;
++  if (base < 4)
++    return false;
++  if (!autoar_win32_ascii_equal (name, 3, "COM") &&
++      !autoar_win32_ascii_equal (name, 3, "LPT"))
++    return false;
++  if (base == 4 && name[3] >= '0' && name[3] <= '9')
++    return true;
++  return base == 5 && (unsigned char)name[3] == 0xc2 &&
++         ((unsigned char)name[4] == 0xb9 || (unsigned char)name[4] == 0xb2 ||
++          (unsigned char)name[4] == 0xb3);
++}
++
++/* Component policy; UTF-8 decoding and NTFS UTF-16 limits are checked by
++ * the caller. Reject paths rather than silently redirecting an archive entry. */
++static inline bool
++autoar_win32_archive_path_valid (const char *path, bool directory)
++{
++  if (path == NULL || !*path || *path == '/' || *path == '\\')
++    return false;
++
++  bool has_component = false;
++  const char *p = path;
++  while (*p)
++    {
++      const char *start = p;
++      while (*p && *p != '/' && *p != '\\')
++        {
++          unsigned char ch = (unsigned char)*p;
++          if (ch < 32 || ch == ':' || ch == '<' || ch == '>' ||
++              ch == '"' || ch == '|' || ch == '?' || ch == '*')
++            return false;
++          ++p;
++        }
++      size_t length = (size_t)(p - start);
++      if (length == 0)
++        return false;
++      if (length == 1 && start[0] == '.')
++        {
++          /* Only the conventional leading tar ./ prefix is accepted. */
++          if (has_component)
++            return false;
++        }
++      else
++        {
++          if (start[length - 1] == '.' || start[length - 1] == ' ' ||
++              autoar_win32_reserved (start, length))
++            return false;
++          has_component = true;
++        }
++      if (*p)
++        ++p;
++      if (!*p && p > start + length && !directory)
++        return false;
++    }
++  return has_component || directory;
++}
++#endif

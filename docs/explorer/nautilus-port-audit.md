@@ -270,3 +270,19 @@ upstream Meson options; Windows configure ещё не делался.
   Повторная сборка ещё должна подтвердить исправление.
 - Не считаем безопасную распаковку на NTFS завершённой до проверки путей,
   reparse points, ADS и устройств; текущая сборка только development.
+
+## Autoar dependency patch 0002 — initial NTFS entry safety
+
+- Separate LGPL-2.1-or-later path policy for ordinary file/directory entries,
+  reject absolute paths, traversal, NTFS ADS, forbidden characters,
+  device aliases, trailing spaces/dots and invalid Unicode/UTF-16 length.
+  Hard links, symbolic links and special files are explicitly unsupported
+  until their native extraction is audited. Validate at both scan and extraction.
+- Check existing destination and parents with GetFileAttributesW to reject
+  reparse points, and recheck before writing or deleting conflict destination.
+  Conservative user-mode check, not a TOCTOU-proof sandbox.
+- Windows ignores archived POSIX owner/group/mode instead of mapping into ACL.
+- 46/46 pure C path cases passed locally, also wired into Windows CI.
+  Full real malicious-archive corpus and filesystem operations unverified.
+  CI always compiles the pinned hardened source; does not silently select
+  an unpatched Autoar package.

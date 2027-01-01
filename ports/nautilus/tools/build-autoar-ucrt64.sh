@@ -9,9 +9,9 @@ if [[ ${MSYSTEM:-} != UCRT64 ]]; then
   printf '%s\n' 'Run only in an MSYS2 UCRT64 development environment.' >&2
   exit 1
 fi
-if pkg-config --atleast-version=0.4.4 gnome-autoar-0; then
-  printf 'Existing gnome-autoar: %s\n' "$(pkg-config --modversion gnome-autoar-0)"
-  exit 0
+if pkg-config --exists gnome-autoar-0; then
+  printf '%s\n' 'Refusing to overwrite an existing Autoar library. Use a clean CI environment.' >&2
+  exit 1
 fi
 
 script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
@@ -30,6 +30,11 @@ git -C gnome-autoar-0.4.5 init -q
 fix="$script_dir/../dependency-patches/autoar-0001-win32-extractor-compile.patch"
 git -C gnome-autoar-0.4.5 -c core.autocrlf=false apply --check "$fix"
 git -C gnome-autoar-0.4.5 -c core.autocrlf=false apply "$fix"
+fix="$script_dir/../dependency-patches/autoar-0002-win32-entry-validation.patch"
+git -C gnome-autoar-0.4.5 -c core.autocrlf=false apply --check "$fix"
+git -C gnome-autoar-0.4.5 -c core.autocrlf=false apply "$fix"
+gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -Ignome-autoar-0.4.5/gnome-autoar   "$script_dir/../tests/test-autoar-win32-path.c" -o test-autoar-win32-path.exe
+./test-autoar-win32-path.exe
 
 # The UCRT64 prefix here is the isolated CI runner environment. Use the
 # original dynamic library with its own LGPL attribution and source.

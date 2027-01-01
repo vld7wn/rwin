@@ -73,14 +73,8 @@ jobs:
           mkdir -p _rustexplorer-logs
           exec > >(tee _rustexplorer-logs/build.log) 2>&1
           pacman -Q
-          # Install available candidates only, then let Meson determine actual
-          # correctness. Missing dependencies are not replaced with dummy libraries.
-          for suffix in gnome-autoar; do
-            candidate="mingw-w64-ucrt-x86_64-${suffix}"
-            if pacman -Si "$candidate" >/dev/null 2>&1; then
-              pacman -S --needed --noconfirm "$candidate"
-            fi
-          done
+          # Always build the pinned and patched Autoar in this disposable
+          # runner; do not silently select an unpatched package.
           bash ports/nautilus/tools/build-autoar-ucrt64.sh _rustexplorer-autoar
           for dep in glib-2.0 gio-2.0 gmodule-no-export-2.0 gtk4 libadwaita-1 glycin-2 glycin-gtk4-2 gnome-autoar-0 gnome-desktop-4 tinysparql-3.0 icu-uc icu-i18n; do
             if pkg-config --exists "$dep"; then

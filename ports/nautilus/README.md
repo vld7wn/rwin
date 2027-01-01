@@ -82,3 +82,8 @@ format and locale, and names the Windows build RustExplorer.exe. Original
 GSettings Nautilus keys and Linux behavior retained. The GNOME Sushi D-Bus
 preview and unsupported external extensions remain disabled on Windows.
 Strict GSettings schema validation passed; GUI startup remains unverified.
+
+Autoar dependency patches: compile fix and initial Windows archive path
+hardening. The 46 portable path cases pass locally; CI validates the native
+library. Symlink/hardlink/special-entry extraction intentionally unsupported
+until audited; no claim that the current extraction is a race-proof sandbox.
