@@ -1,0 +1,343 @@
+diff --git a/meson.build b/meson.build
+index 8b9d3f3..e13984d 100644
+--- a/meson.build
++++ b/meson.build
+@@ -109,6 +109,7 @@ if host_machine.system() == 'windows'
+     cc.find_library('shell32'),
+     cc.find_library('ole32'),
+     cc.find_library('uuid'),
++    cc.find_library('gdi32'),
+   ]
+ endif
+ 
+@@ -133,7 +134,11 @@ glycin = dependency('glycin-2', version: '>= 2')
+ glycin_gtk4 = dependency('glycin-gtk4-2', version: '>= 2')
+ gmodule = dependency('gmodule-no-export-2.0', version: glib_ver)
+ gnome_autoar = dependency('gnome-autoar-0', version: '>= 0.4.4')
+-gnome_desktop = dependency('gnome-desktop-4', version: '>= 43')
++if host_machine.system() == 'windows'
++  gnome_desktop = declare_dependency()
++else
++  gnome_desktop = dependency('gnome-desktop-4', version: '>= 43')
++endif
+ gtk = dependency('gtk4', version: '>= 4.24.0')
+ libadwaita = dependency('libadwaita-1', version: '>= 1.8.alpha')
+ if host_machine.system() == 'windows'
+diff --git a/src/nautilus-image.c b/src/nautilus-image.c
+index 88f2a6e..14b215e 100644
+--- a/src/nautilus-image.c
++++ b/src/nautilus-image.c
+@@ -50,7 +50,13 @@ static GParamSpec *properties[N_PROPS];
+ 
+ G_DEFINE_FINAL_TYPE (NautilusImage, nautilus_image, GTK_TYPE_WIDGET);
+ 
++#ifdef G_OS_WIN32
++/* At 256x256 RGBA, cached thumbnail pixels are approximately 32 MiB.
++ * Texture objects and any larger pre-existing cached images add overhead. */
++#define CACHE_COUNT_LIMIT 128
++#else
+ #define CACHE_COUNT_LIMIT 1000
++#endif
+ 
+ static void
+ nautilus_image_set_texture (NautilusImage *self,
+diff --git a/src/nautilus-thumbnails.c b/src/nautilus-thumbnails.c
+index dee7e96..8c954a0 100644
+--- a/src/nautilus-thumbnails.c
++++ b/src/nautilus-thumbnails.c
+@@ -35,10 +35,18 @@
+ #include <errno.h>
+ #include <stdio.h>
+ #include <string.h>
++#ifdef G_OS_WIN32
++#define COBJMACROS
++#include <windows.h>
++#include <shobjidl.h>
++#include <shlobj.h>
++#include <objbase.h>
++#else
+ #include <sys/wait.h>
+ #include <unistd.h>
+ #include <signal.h>
+ #include <libgnome-desktop/gnome-desktop-thumbnail.h>
++#endif
+ 
+ /* Should never be a reasonable actual mtime */
+ #define INVALID_MTIME 0
+@@ -49,7 +57,11 @@
+ /* This specific number of processors seems to work ok even on relatively slow
+  * computers. However, this might not be the effective number of processors
+  * used simultaneously because of main thread load and I/O bounds. */
++#ifdef G_OS_WIN32
++#define MAX_THUMBNAILING_THREADS 2
++#else
+ #define MAX_THUMBNAILING_THREADS ((g_get_num_processors () + 1) / 2)
++#endif
+ 
+ static gboolean thumbnail_starter_cb (gpointer data);
+ 
+@@ -127,6 +139,47 @@ free_thumbnail_info (NautilusThumbnailInfo *info)
+ }
+ G_DEFINE_AUTOPTR_CLEANUP_FUNC (NautilusThumbnailInfo, free_thumbnail_info)
+ 
++#ifdef G_OS_WIN32
++guint
++nautilus_thumbnail_get_max_size (void)
++{
++    /* A fixed bounded thumbnail size for the first native provider. */
++    return 256;
++}
++
++char *
++nautilus_thumbnail_get_path_for_uri (const char *uri)
++{
++    /* The Shell thumbnail cache is not a public thumbnail file path. */
++    return NULL;
++}
++
++gboolean
++nautilus_thumbnail_is_mimetype_limited_by_size (const char *mime_type)
++{
++    return TRUE;
++}
++
++gboolean
++nautilus_can_thumbnail (const char *uri, const char *mime_type, time_t modified_time)
++{
++    if (uri == NULL || mime_type == NULL)
++    {
++        return FALSE;
++    }
++    g_autoptr (GFile) file = g_file_new_for_uri (uri);
++    if (!g_file_is_native (file))
++    {
++        return FALSE;
++    }
++    g_autofree char *mapped = g_content_type_get_mime_type (mime_type);
++    const char *type = strchr (mime_type, '/') != NULL ? mime_type : mapped;
++    return type != NULL &&
++           (g_str_has_prefix (type, "image/") ||
++            g_str_has_prefix (type, "video/") ||
++            g_str_equal (type, "application/pdf"));
++}
++#else
+ static GnomeDesktopThumbnailSize
+ get_thumbnail_scale (void)
+ {
+@@ -290,6 +343,8 @@ nautilus_can_thumbnail (const gchar *uri,
+                                                           modified_time);
+ }
+ 
++#endif
++
+ static void
+ handle_cancelled_callbacks (NautilusThumbnailInfo *info)
+ {
+@@ -546,6 +601,161 @@ thumbnail_finalize (NautilusThumbnailInfo *info)
+     }
+ }
+ 
++#ifdef G_OS_WIN32
++typedef struct
++{
++    char *uri;
++    time_t mtime;
++} Win32ThumbnailRequest;
++
++static void
++win32_thumbnail_request_free (Win32ThumbnailRequest *request)
++{
++    g_free (request->uri);
++    g_free (request);
++}
++
++static GdkPixbuf *
++pixbuf_from_shell_bitmap (HBITMAP bitmap)
++{
++    BITMAP native = {0};
++    if (GetObjectW (bitmap, sizeof native, &native) != sizeof native ||
++        native.bmWidth <= 0 || native.bmHeight <= 0 ||
++        native.bmWidth > 1024 || native.bmHeight > 1024)
++    {
++        return NULL;
++    }
++
++    int width = native.bmWidth;
++    int height = native.bmHeight;
++    g_autofree guchar *bgra = g_malloc0 ((gsize) width * height * 4);
++    BITMAPINFO dib = {0};
++    dib.bmiHeader.biSize = sizeof (BITMAPINFOHEADER);
++    dib.bmiHeader.biWidth = width;
++    dib.bmiHeader.biHeight = -height; /* top-down */
++    dib.bmiHeader.biPlanes = 1;
++    dib.bmiHeader.biBitCount = 32;
++    dib.bmiHeader.biCompression = BI_RGB;
++
++    HDC dc = GetDC (NULL);
++    if (dc == NULL)
++    {
++        return NULL;
++    }
++    int rows = GetDIBits (dc, bitmap, 0, (UINT) height, bgra, &dib, DIB_RGB_COLORS);
++    ReleaseDC (NULL, dc);
++    if (rows != height)
++    {
++        return NULL;
++    }
++
++    /* BI_RGB does not guarantee a meaningful alpha channel. Use the actual
++     * RGB thumbnail instead of interpreting reserved alpha bytes as opacity. */
++    GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, width, height);
++    guchar *pixels = gdk_pixbuf_get_pixels (pixbuf);
++    int stride = gdk_pixbuf_get_rowstride (pixbuf);
++    for (int y = 0; y < height; ++y)
++    {
++        for (int x = 0; x < width; ++x)
++        {
++            const guchar *src = bgra + ((gsize) y * width + x) * 4;
++            guchar *dest = pixels + (gsize) y * stride + x * 3;
++            dest[0] = src[2];
++            dest[1] = src[1];
++            dest[2] = src[0];
++        }
++    }
++    return pixbuf;
++}
++
++static void
++win32_thumbnail_worker (GTask *task,
++                        gpointer source,
++                        gpointer task_data,
++                        GCancellable *cancellable)
++{
++    Win32ThumbnailRequest *request = task_data;
++    g_autoptr (GFile) file = g_file_new_for_uri (request->uri);
++    g_autofree char *path = g_file_get_path (file);
++    g_autofree gunichar2 *wide = path != NULL ? g_utf8_to_utf16 (path, -1, NULL, NULL, NULL) : NULL;
++    if (wide == NULL)
++    {
++        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Not a local Windows file");
++        return;
++    }
++
++    HRESULT hr = CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
++    if (FAILED (hr))
++    {
++        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, "COM initialization failed");
++        return;
++    }
++
++    IShellItemImageFactory *factory = NULL;
++    HBITMAP bitmap = NULL;
++    GdkPixbuf *pixbuf = NULL;
++    SIZE size = {256, 256};
++    hr = SHCreateItemFromParsingName ((PCWSTR) wide, NULL,
++                                      &IID_IShellItemImageFactory, (void **) &factory);
++    if (SUCCEEDED (hr) && factory != NULL)
++    {
++        /* Real thumbnail only; the original fallback icon stays a fallback. */
++        hr = IShellItemImageFactory_GetImage (factory, size, SIIGBF_THUMBNAILONLY, &bitmap);
++        if (SUCCEEDED (hr) && bitmap != NULL)
++        {
++            pixbuf = pixbuf_from_shell_bitmap (bitmap);
++        }
++        IShellItemImageFactory_Release (factory);
++    }
++    if (bitmap != NULL)
++    {
++        DeleteObject (bitmap);
++    }
++    CoUninitialize ();
++
++    if (pixbuf == NULL)
++    {
++        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                                 "No Windows Shell thumbnail available");
++        return;
++    }
++
++    g_autoptr (GFileInfo) info = g_file_query_info (file, G_FILE_ATTRIBUTE_TIME_MODIFIED,
++                                                    G_FILE_QUERY_INFO_NONE, NULL, NULL);
++    if (info == NULL || !g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_TIME_MODIFIED) ||
++        g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED) != (guint64) request->mtime)
++    {
++        g_object_unref (pixbuf);
++        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, "File changed during thumbnail generation");
++        return;
++    }
++    g_autofree char *mtime = g_strdup_printf ("%" G_GINT64_FORMAT, (gint64) request->mtime);
++    gdk_pixbuf_set_option (pixbuf, "tEXt::Thumb::MTime", mtime);
++    g_task_return_pointer (task, pixbuf, g_object_unref);
++}
++
++static void
++win32_thumbnail_done (GObject *object, GAsyncResult *result, gpointer data)
++{
++    NautilusThumbnailInfo *info = data;
++    g_clear_object (&info->pixbuf);
++    g_clear_error (&info->error);
++    info->pixbuf = g_task_propagate_pointer (G_TASK (result), &info->error);
++    thumbnail_finalize (info);
++}
++
++static void
++win32_thumbnail_start (NautilusThumbnailInfo *info)
++{
++    Win32ThumbnailRequest *request = g_new0 (Win32ThumbnailRequest, 1);
++    request->uri = g_strdup (info->image_uri);
++    request->mtime = info->original_file_mtime;
++    g_autoptr (GTask) task = g_task_new (NULL, NULL, win32_thumbnail_done, info);
++    g_task_set_task_data (task, request, (GDestroyNotify) win32_thumbnail_request_free);
++    g_task_set_priority (task, G_PRIORITY_LOW);
++    g_task_run_in_thread (task, win32_thumbnail_worker);
++}
++#else
+ static void
+ thumbnail_failed_cb (GObject      *source_object,
+                      GAsyncResult *result,
+@@ -640,6 +850,8 @@ thumbnail_generated_cb (GObject      *source_object,
+     }
+ }
+ 
++#endif
++
+ /* This function is added as a very low priority idle function to start the
+  *  async threads to create any needed thumbnails. It is added with a very
+  *  low priority so that it doesn't delay showing the directory in the
+@@ -648,7 +860,9 @@ thumbnail_generated_cb (GObject      *source_object,
+ static gboolean
+ thumbnail_starter_cb (gpointer data)
+ {
++#ifndef G_OS_WIN32
+     GnomeDesktopThumbnailFactory *thumbnail_factory;
++#endif
+     NautilusThumbnailInfo *info = NULL;
+     guint ignored_thumbnails = 0;
+     time_t current_orig_mtime = 0;
+@@ -658,7 +872,9 @@ thumbnail_starter_cb (gpointer data)
+ 
+     g_debug ("(Main Thread) Creating thumbnails thread");
+ 
++#ifndef G_OS_WIN32
+     thumbnail_factory = get_thumbnail_factory ();
++#endif
+     thumbnail_thread_starter_id = 0;
+ 
+     if (G_UNLIKELY (max_threads == 0))
+@@ -709,12 +925,16 @@ thumbnail_starter_cb (gpointer data)
+         running_threads += 1;
+         g_hash_table_insert (currently_thumbnailing_hash, info->image_uri, info);
+ 
++#ifdef G_OS_WIN32
++        win32_thumbnail_start (info);
++#else
+         gnome_desktop_thumbnail_factory_generate_thumbnail_async (thumbnail_factory,
+                                                                   info->image_uri,
+                                                                   info->mime_type,
+                                                                   NULL,
+                                                                   thumbnail_generated_cb,
+                                                                   info);
++#endif
+     }
+ 
+     /* Reschedule thumbnailing via a change notification */

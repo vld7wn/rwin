@@ -73,7 +73,7 @@ jobs:
           pacman -Q
           # Install available candidates only, then let Meson determine actual
           # correctness. Missing dependencies are not replaced with dummy libraries.
-          for suffix in gnome-autoar gnome-desktop gnome-desktop4; do
+          for suffix in gnome-autoar; do
             candidate="mingw-w64-ucrt-x86_64-${suffix}"
             if pacman -Si "$candidate" >/dev/null 2>&1; then
               pacman -S --needed --noconfirm "$candidate"

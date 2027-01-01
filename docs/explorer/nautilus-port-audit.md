@@ -1,5 +1,5 @@
 # RustExplorer: Windows-порт Nautilus 51.2
-Дата: 01.01.2027. Контрольная точка исходников 0.4, не исполняемый релиз.
+Дата: 01.01.2027. Контрольная точка исходников 0.5, не исполняемый релиз.
 
 ## Исходная база
 
@@ -188,3 +188,20 @@ upstream Meson options; Windows configure ещё не делался.
   dependencies passed; preparation failed: MSYS Git removed the braces
   in FETCH_HEAD^{commit}. Fixed using tag object inspection and exact
   commit/tree verification, without removing integrity checks.
+
+## Контрольная точка 0.5 — Windows Shell thumbnails
+
+- Патч 0010: GNOME Desktop (только Windows) больше не обязателен. Сохранены
+  оригинальная очередь, объединение запросов, отмена callback, контроль mtime
+  и fallback изображения в Nautilus. Windows COM IShellItemImageFactory
+  запрашивает именно thumbnail, не обычную иконку, в фоновом GTask.
+- До двух выполняющихся запросов, 256 px Shell thumbnail для локальных
+  image/video/PDF, проверка mtime после извлечения, освобождение COM,
+  HBITMAP и HDC. Используется RGB (альфа BI_RGB не гарантирована).
+  Windows Shell cache используется штатно; путь к вымышленному PNG не
+  формируется. 128 записей исходного кэша Nautilus (~32 МиБ для 256px RGBA,
+  не лимит полного RSS). Не проверены реальные форматы, сторонние thumbnail
+  handlers, прозрачность, HiDPI, latency и память.
+- Все 10 патчей применяются с нуля, 319/319 прежних тестов прошли.
+  Нативный COM код ещё не компилировался.
+- https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishellitemimagefactory-getimage

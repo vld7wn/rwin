@@ -1,4 +1,4 @@
-# RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.4)
+# RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.5)
 
 This is the actual GNOME Files codebase, not another file-manager UI.
 It is an **initial source/patch checkpoint**, not an executable or a Windows build.
@@ -7,7 +7,7 @@ It is an **initial source/patch checkpoint**, not an executable or a Windows bui
 
 - `upstream/` — untouched Nautilus 51.2. All 565 Git blobs match the upstream commit.
 - `upstream-manifest.json` — original file names, modes, lengths and blob SHA-1 hashes.
-- `patches/` — nine ordered port patches (including the original three).
+- `patches/` — ten ordered port patches (including the original three).
 - `tools/port.py` — offline verification, non-overwriting preparation and host test.
 - `tests/` — portable Windows filename and logical-drive model tests.
 - `LICENSE` — GNU GPL version 3 text copied from upstream.
@@ -63,3 +63,9 @@ or TinySPARQL is used on Windows. The original simple folder search remains;
 content index and media metadata facets are not implemented yet.
 Run `python3 tools/port.py test-glib` with GLib/GIO development files.
 These tests are queued in CI; not yet confirmed in the local environment.
+
+Checkpoint 0.5 uses native IShellItemImageFactory thumbnails on Windows with
+the original Nautilus asynchronous request queue, a two-request concurrency
+cap, and 128-entry image cache. No fake thumbnail on extraction failure.
+Windows uses the Shell cache rather than GNOME's disk cache. Initial provider
+is 256px RGB for images/video/PDF; alpha and higher-DPI tuning need testing.

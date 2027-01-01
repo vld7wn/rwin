@@ -23,6 +23,7 @@ PATCHES = (
     "0007-win32-xdg-portal-split.patch",
     "0008-win32-native-file-properties.patch",
     "0009-win32-persistent-favorites.patch",
+    "0010-win32-shell-thumbnails.patch",
 )
 EXPECTED_COMMIT = "e77b8eed669fa68aad6dc50d86e2f971fe591b67"
 EXPECTED_TREE = "1e3295f38644947223c54c4df55aed07494c8cc3"
