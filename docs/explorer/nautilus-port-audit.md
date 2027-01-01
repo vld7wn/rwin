@@ -418,3 +418,9 @@ upstream Meson options; Windows configure ещё не делался.
 - 17/17 original displayless suites pass on this repeat. A real 940x600 GTK window displayed the folder, sample text file, Cyrillic filename and native C:/D: drives in the original UI. The screenshot is in diagnostics artifact 18413580701; the GUI test nevertheless failed at the final shutdown check because PowerShell returned an empty exit code. This is not a full smoke pass.
 - Static runtime audit: 73 application/runtime PE images, 47 UCRT64 package owners, 0 unresolved imports. The native runtime is not redistributed. Runtime resource paths for Adwaita/hicolor, MIME, schemas, GDK-Pixbuf and GIO modules exist on that runner; Glycin loader paths need separate verification.
 - Patch 0023 skips a GVFS-only network mounting operation in the Windows readiness path. No network discovery claim; Windows mapped drives and UNC paths use native file paths. Next smoke uses an owned process handle and redirects output asynchronously; Russian-language GUI capture requested via LANGUAGE=ru.
+
+## CI run 53167410623 — bookmark stability checkpoint
+
+- 17/17 original displayless suites pass, then the native bookmark suite passes 10 consecutive serial repeats (0.25–0.29 s each). This is measured in Windows CI, not a proof of absence of all future races.
+- The older GUI harness again reached the close/exit-code check; no complete smoke pass is claimed for this older run. Static runtime closure again: 73 images, 47 package owners, zero unresolved imports.
+- The new sealing tool was independently exercised on the exact linked artifact and dependency audit from run 53167193228: 70 runtime DLL names, 47 package owners, all 742 final SHA-256 entries checked. That locally sealed validation copy is not a released package.

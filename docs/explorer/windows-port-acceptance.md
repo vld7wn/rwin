@@ -1,0 +1,27 @@
+# RustExplorer — Windows acceptance gates
+
+Scope: original Nautilus 51.2 C/GTK4/Libadwaita port, not the historical Rust UI. Upstream resources and copyrights remain intact. RWin integration and main are out of scope for this preview.
+
+| Gate | Evidence / next required verification |
+| --- | --- |
+| Source identity | Frozen 565 upstream Git blobs, exact tag/commit/tree; ordered patches apply. |
+| Build | Windows UCRT64 native x64 PE, 314/314 targets; original displayless suite 17/17; bookmark suite 10/10 repeated checks. |
+| Launch | Actual Windows 940x600 native GTK window captured on disposable CI runner, C:/D: drives and Unicode fixture visible. Exit status verification still in progress. |
+| Localization | 124 compiled locales including Russian; actual Russian GUI screenshot still to be verified. |
+| Runtime | 70 imported UCRT64 DLL names, 47 package owners, zero unresolved static imports. Runtime-loaded plug-ins/resources need feature testing. Verify the clean-PATH launcher on Windows; no global installation or PATH changes. |
+| File operations | Original displayless copy/move/rename/link/archive and undo tests run; verify interactive GUI, permission failures, paths exceeding MAX_PATH, removable drives and long Unicode names. Guard against reparse traversal; adversarial concurrent modification audit still open. |
+| Favorites/bookmarks | Persistent store and native bookmark repeat tests pass; verify actual application relaunch, move/rename and external changes. External moves outside the application's notifications lack verified persistent identity. |
+| Search | Original simple folder search; Windows indexing, facets/media metadata, content search not completed. |
+| Recycle Bin | Query and confirmed emptying adapted; native list/restore still open. Check on a disposable account/fixture only. |
+| Icons & thumbnails | Original GTK theme and native shell thumbnail provider; Windows file-type icon extraction and preview coverage still need verification. |
+| Network | Windows path/mapped drive adaptation; native network discovery remains open, no GVFS daemon requirement. |
+| Visual & resource acceptance | Compare original GTK layout in both themes and at 100/125/150/200% DPI on real Windows; measure startup, idle/copy/search CPU, memory separately on real PC and VM. |
+| Distribution | GPL/LGPL corresponding source and notices for all included components; runtime libraries not included in current package. Trusted Authenticode certificate, timestamping and signature verification required before release. SmartScreen behavior cannot be guaranteed. |
+| RWin safety | No shell registration, explorer.exe replacement, system registry changes or elevated launch. Separate opt-in reversible integration after standalone acceptance. |
+
+## User-side verification only after preview gates pass
+
+- Extract the exact verified ZIP to a normal non-system folder; no overwrite of stock Explorer or default application registrations.
+- With compatible existing UCRT64 runtime, use the included process-local launcher. If runtime is absent, use the exact package command only after approving dependency installation; no automatic setup by the program.
+- Open a temporary folder, inspect the original layout and Russian localization, use non-sensitive sample files for normal file operations, test both light/dark modes and record any problems.
+- Do not use valuable files for unfinished Recycle Bin restoration, race/ACL tests, or other known limitations. Leave Windows Defender and SmartScreen enabled.
