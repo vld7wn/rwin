@@ -93,6 +93,8 @@ jobs:
             --buildtype=debugoptimized --wrap-mode=nodownload
           # Collect independent compiler errors in one CI run.
           ninja -C _rustexplorer-build -k 0
+          # Real Recycle Bin test is guarded by both this explicit opt-in and GITHUB_ACTIONS.
+          export RUSTEXPLORER_TEST_RECYCLE=1
           meson test -C _rustexplorer-build --print-errorlogs
           meson test -C _rustexplorer-build --print-errorlogs --repeat 10 --num-processes 1 test-bookmarks
       - name: Stage linked development snapshot with corresponding source

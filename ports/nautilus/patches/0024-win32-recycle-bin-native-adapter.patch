@@ -1,0 +1,751 @@
+From dc2ff00f200a223a2ea88a67925f3310ddffa2a4 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 22:48:18 +0300
+Subject: [PATCH] Add native Shell Recycle Bin enumeration and exact-item
+ restore adapter
+
+---
+ meson.build                               |   1 +
+ src/meson.build                           |   2 +
+ src/nautilus-win32-trash.c                | 454 ++++++++++++++++++++++
+ src/nautilus-win32-trash.h                |  31 ++
+ test/displayless/meson.build              |   6 +
+ test/displayless/test-win32-recycle-bin.c | 185 +++++++++
+ 6 files changed, 679 insertions(+)
+ create mode 100644 src/nautilus-win32-trash.c
+ create mode 100644 src/nautilus-win32-trash.h
+ create mode 100644 test/displayless/test-win32-recycle-bin.c
+
+diff --git a/meson.build b/meson.build
+index e13984d..81c1688 100644
+--- a/meson.build
++++ b/meson.build
+@@ -108,6 +108,7 @@ if host_machine.system() == 'windows'
+   win32_shell_deps = [
+     cc.find_library('shell32'),
+     cc.find_library('ole32'),
++    cc.find_library('propsys'),
+     cc.find_library('uuid'),
+     cc.find_library('gdi32'),
+   ]
+diff --git a/src/meson.build b/src/meson.build
+index 7de6ad8..bdbbdd6 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -189,6 +189,8 @@ libnautilus_sources = [
+   'nautilus-previewer.h',
+   'nautilus-platform.c',
+   'nautilus-platform.h',
++  'nautilus-win32-trash.c',
++  'nautilus-win32-trash.h',
+   'nautilus-win32-drive-model.h',
+   'nautilus-program-choosing.c',
+   'nautilus-program-choosing.h',
+diff --git a/src/nautilus-win32-trash.c b/src/nautilus-win32-trash.c
+new file mode 100644
+index 0000000..b3bd1ec
+--- /dev/null
++++ b/src/nautilus-win32-trash.c
+@@ -0,0 +1,454 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "nautilus-win32-trash.h"
++
++#ifdef G_OS_WIN32
++#define COBJMACROS
++#include <windows.h>
++#include <shlobj.h>
++#include <shobjidl.h>
++#include <knownfolders.h>
++#include <propsys.h>
++#include <shellapi.h>
++#include <objbase.h>
++#include <string.h>
++
++/* No Shell pointers escape this worker/apartment. The public snapshot contains
++ * only copied UTF-8 data and a hash of the Shell's unique parsing identity. */
++void
++nautilus_win32_trash_item_free (NautilusWin32TrashItem *item)
++{
++    if (item == NULL)
++    {
++        return;
++    }
++    g_free (item->id);
++    g_free (item->display_name);
++    g_free (item->original_path);
++    g_free (item);
++}
++
++static void
++shell_error (GError **error, const char *what, HRESULT hr)
++{
++    g_set_error (error, G_IO_ERROR,
++                 hr == HRESULT_FROM_WIN32 (ERROR_CANCELLED) ? G_IO_ERROR_CANCELLED :
++                 hr == E_ACCESSDENIED ? G_IO_ERROR_PERMISSION_DENIED : G_IO_ERROR_FAILED,
++                 "%s (Windows HRESULT 0x%08lx)", what, (unsigned long) (guint32) hr);
++}
++
++static char *
++take_shell_string (PWSTR wide)
++{
++    char *value = wide != NULL ? g_utf16_to_utf8 ((const gunichar2 *) wide, -1, NULL, NULL, NULL) : NULL;
++    CoTaskMemFree (wide);
++    return value;
++}
++
++static char *
++item_name (IShellItem *item, SIGDN form)
++{
++    PWSTR wide = NULL;
++    HRESULT hr = IShellItem_GetDisplayName (item, form, &wide);
++    if (FAILED (hr))
++    {
++        CoTaskMemFree (wide);
++        return NULL;
++    }
++    return take_shell_string (wide);
++}
++
++static char *
++string_property (IShellItem2 *item, const WCHAR *canonical)
++{
++    PROPERTYKEY key;
++    PWSTR wide = NULL;
++    if (FAILED (PSGetPropertyKeyFromName (canonical, &key)) ||
++        FAILED (IShellItem2_GetString (item, &key, &wide)))
++    {
++        CoTaskMemFree (wide);
++        return NULL;
++    }
++    return take_shell_string (wide);
++}
++
++static gint64
++filetime_unix (FILETIME ft)
++{
++    guint64 ticks = ((guint64) ft.dwHighDateTime << 32) | ft.dwLowDateTime;
++    const guint64 epoch = G_GUINT64_CONSTANT (116444736000000000);
++    return ticks >= epoch ? (gint64) ((ticks - epoch) / 10000000) : 0;
++}
++
++static NautilusWin32TrashItem *
++read_item (IShellItem *shell, GError **error)
++{
++    g_autofree char *parsing = item_name (shell, SIGDN_DESKTOPABSOLUTEPARSING);
++    g_autofree char *display = item_name (shell, SIGDN_NORMALDISPLAY);
++    g_autofree char *edit = item_name (shell, SIGDN_PARENTRELATIVEEDITING);
++    IShellItem2 *properties = NULL;
++    SFGAOF attrs = 0;
++    PROPERTYKEY key;
++    FILETIME deleted = {0};
++    ULONGLONG size = 0;
++
++    if (parsing == NULL || *parsing == '\0' || display == NULL || *display == '\0')
++    {
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                             "Recycle Bin item has no usable Shell identity or display name");
++        return NULL;
++    }
++    g_autoptr (NautilusWin32TrashItem) item = g_new0 (NautilusWin32TrashItem, 1);
++    item->display_name = g_steal_pointer (&display);
++    if (SUCCEEDED (IShellItem_GetAttributes (shell, SFGAO_FOLDER, &attrs)))
++    {
++        item->directory = (attrs & SFGAO_FOLDER) != 0;
++    }
++
++    if (SUCCEEDED (IShellItem_QueryInterface (shell, &IID_IShellItem2, (void **) &properties)))
++    {
++        g_autofree char *parent = string_property (properties, L"System.Recycle.DeletedFrom");
++        if (parent != NULL && g_path_is_absolute (parent) && edit != NULL && *edit != '\0' &&
++            !g_str_equal (edit, ".") && !g_str_equal (edit, "..") &&
++            strpbrk (edit, "\\/:") == NULL)
++        {
++            item->original_path = g_build_filename (parent, edit, NULL);
++        }
++        if (SUCCEEDED (PSGetPropertyKeyFromName (L"System.Recycle.DateDeleted", &key)) &&
++            SUCCEEDED (IShellItem2_GetFileTime (properties, &key, &deleted)))
++        {
++            item->deleted_unix = filetime_unix (deleted);
++        }
++        if (SUCCEEDED (PSGetPropertyKeyFromName (L"System.Size", &key)) &&
++            SUCCEEDED (IShellItem2_GetUInt64 (properties, &key, &size)))
++        {
++            item->size = (guint64) size;
++            item->has_size = TRUE;
++        }
++        IShellItem2_Release (properties);
++    }
++
++    /* The Shell parsing identity is used only for hashing, not opening a path.
++     * Add the original metadata and full deletion FILETIME to reject reuse. */
++    g_autoptr (GChecksum) hash = g_checksum_new (G_CHECKSUM_SHA256);
++    g_checksum_update (hash, (const guchar *) parsing, strlen (parsing) + 1);
++    if (item->original_path != NULL)
++    {
++        g_checksum_update (hash, (const guchar *) item->original_path, strlen (item->original_path) + 1);
++    }
++    g_checksum_update (hash, (const guchar *) &deleted, sizeof deleted);
++    item->id = g_strdup (g_checksum_get_string (hash));
++    return g_steal_pointer (&item);
++}
++
++/* Obtain fresh Shell items directly from the virtual Recycle Bin known folder.
++ * Do not enumerate physical per-volume recycle directories or construct PIDLs. */
++static HRESULT
++open_bin (IEnumShellItems **enumerator)
++{
++    PIDLIST_ABSOLUTE pidl = NULL;
++    IShellItem *root = NULL;
++    HRESULT hr = SHGetKnownFolderIDList (&FOLDERID_RecycleBinFolder, 0, NULL, &pidl);
++    if (SUCCEEDED (hr))
++    {
++        hr = SHCreateItemFromIDList (pidl, &IID_IShellItem, (void **) &root);
++    }
++    CoTaskMemFree (pidl);
++    if (SUCCEEDED (hr) && root != NULL)
++    {
++        hr = IShellItem_BindToHandler (root, NULL, &BHID_EnumItems, &IID_IEnumShellItems,
++                                      (void **) enumerator);
++        IShellItem_Release (root);
++    }
++    else if (SUCCEEDED (hr))
++    {
++        hr = E_FAIL;
++    }
++    return hr;
++}
++
++GPtrArray *
++nautilus_win32_trash_list (GCancellable *cancellable, GError **error)
++{
++    if (g_cancellable_set_error_if_cancelled (cancellable, error))
++    {
++        return NULL;
++    }
++    HRESULT hr = CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
++    if (FAILED (hr))
++    {
++        shell_error (error, "Initialize Recycle Bin Shell apartment", hr);
++        return NULL;
++    }
++    IEnumShellItems *enumerator = NULL;
++    g_autoptr (GPtrArray) items = g_ptr_array_new_with_free_func ((GDestroyNotify) nautilus_win32_trash_item_free);
++    g_autoptr (GHashTable) ids = g_hash_table_new (g_str_hash, g_str_equal);
++    gboolean ok = FALSE;
++    hr = open_bin (&enumerator);
++    if (FAILED (hr))
++    {
++        shell_error (error, "Open Recycle Bin", hr);
++        goto done;
++    }
++    if (enumerator == NULL)
++    {
++        /* An empty folder may return S_FALSE without an enumerator. */
++        if (hr == S_FALSE)
++        {
++            ok = TRUE;
++        }
++        else
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                                 "Recycle Bin returned no enumerator");
++        }
++        goto done;
++    }
++    while (!g_cancellable_set_error_if_cancelled (cancellable, error))
++    {
++        IShellItem *shell = NULL;
++        ULONG fetched = 0;
++        hr = IEnumShellItems_Next (enumerator, 1, &shell, &fetched);
++        if (hr == S_FALSE && fetched == 0)
++        {
++            ok = TRUE;
++            break;
++        }
++        if (FAILED (hr) || fetched != 1 || shell == NULL)
++        {
++            shell_error (error, "Enumerate Recycle Bin", FAILED (hr) ? hr : E_FAIL);
++            if (shell != NULL)
++            {
++                IShellItem_Release (shell);
++            }
++            break;
++        }
++        NautilusWin32TrashItem *item = read_item (shell, error);
++        IShellItem_Release (shell);
++        if (item == NULL)
++        {
++            break;
++        }
++        if (g_hash_table_contains (ids, item->id))
++        {
++            nautilus_win32_trash_item_free (item);
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                                 "Duplicate Recycle Bin identity; refusing ambiguous snapshot");
++            break;
++        }
++        g_hash_table_add (ids, item->id);
++        g_ptr_array_add (items, item);
++    }
++done:
++    if (enumerator != NULL)
++    {
++        IEnumShellItems_Release (enumerator);
++    }
++    CoUninitialize ();
++    return ok ? g_steal_pointer (&items) : NULL;
++}
++
++static gboolean
++valid_id (const char *id)
++{
++    if (id == NULL || strlen (id) != 64)
++    {
++        return FALSE;
++    }
++    for (const char *p = id; *p != '\0'; p++)
++    {
++        if (!g_ascii_isdigit (*p) && (*p < 'a' || *p > 'f'))
++        {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++static gboolean
++destination_is_free (const char *path, GCancellable *cancellable, GError **error)
++{
++    if (path == NULL)
++    {
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                             "Original Recycle Bin location is unavailable");
++        return FALSE;
++    }
++    g_autoptr (GFile) file = g_file_new_for_path (path);
++    g_autoptr (GError) local = NULL;
++    g_autoptr (GFileInfo) info = g_file_query_info (file, G_FILE_ATTRIBUTE_STANDARD_TYPE,
++                                                  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
++                                                  cancellable, &local);
++    if (info != NULL)
++    {
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
++                             "Restore destination already exists; no overwrite attempted");
++        return FALSE;
++    }
++    if (!g_error_matches (local, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
++    {
++        if (local != NULL)
++        {
++            g_propagate_error (error, g_steal_pointer (&local));
++        }
++        else
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                                 "Cannot verify restore destination");
++        }
++        return FALSE;
++    }
++    return TRUE;
++}
++
++/* The canonical native Recycle Bin restore verb is language independent.
++ * https://devblogs.microsoft.com/oldnewthing/20110901-00/?p=9753%2F
++ * A missing/stale identity is never replaced with a same-name item. */
++gboolean
++nautilus_win32_trash_restore (const char *id, GCancellable *cancellable, GError **error)
++{
++    if (!valid_id (id))
++    {
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
++                             "Invalid Recycle Bin identity");
++        return FALSE;
++    }
++    if (g_cancellable_set_error_if_cancelled (cancellable, error))
++    {
++        return FALSE;
++    }
++    HRESULT hr = CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
++    if (FAILED (hr))
++    {
++        shell_error (error, "Initialize Recycle Bin Shell apartment", hr);
++        return FALSE;
++    }
++    IEnumShellItems *enumerator = NULL;
++    IShellItem *selected = NULL;
++    IContextMenu *menu = NULL;
++    g_autoptr (NautilusWin32TrashItem) match = NULL;
++    gboolean ok = FALSE;
++    hr = open_bin (&enumerator);
++    if (FAILED (hr))
++    {
++        shell_error (error, "Open Recycle Bin", hr);
++        goto done;
++    }
++    while (enumerator != NULL)
++    {
++        IShellItem *shell = NULL;
++        ULONG fetched = 0;
++        if (g_cancellable_set_error_if_cancelled (cancellable, error))
++        {
++            goto done;
++        }
++        hr = IEnumShellItems_Next (enumerator, 1, &shell, &fetched);
++        if (hr == S_FALSE && fetched == 0)
++        {
++            break;
++        }
++        if (FAILED (hr) || fetched != 1 || shell == NULL)
++        {
++            shell_error (error, "Enumerate Recycle Bin", FAILED (hr) ? hr : E_FAIL);
++            if (shell != NULL)
++            {
++                IShellItem_Release (shell);
++            }
++            goto done;
++        }
++        g_autoptr (NautilusWin32TrashItem) item = read_item (shell, error);
++        if (item == NULL)
++        {
++            IShellItem_Release (shell);
++            goto done;
++        }
++        if (g_str_equal (item->id, id))
++        {
++            if (selected != NULL)
++            {
++                IShellItem_Release (shell);
++                g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                                     "Ambiguous Recycle Bin identity");
++                goto done;
++            }
++            selected = shell;
++            match = g_steal_pointer (&item);
++        }
++        else
++        {
++            IShellItem_Release (shell);
++        }
++    }
++    if (selected == NULL)
++    {
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
++                             "Selected Recycle Bin item no longer exists");
++        goto done;
++    }
++    if (!destination_is_free (match->original_path, cancellable, error))
++    {
++        goto done;
++    }
++    hr = IShellItem_BindToHandler (selected, NULL, &BHID_SFUIObject, &IID_IContextMenu, (void **) &menu);
++    if (FAILED (hr) || menu == NULL)
++    {
++        shell_error (error, "Obtain native Recycle Bin restore command", FAILED (hr) ? hr : E_FAIL);
++        goto done;
++    }
++    if (g_cancellable_set_error_if_cancelled (cancellable, error))
++    {
++        goto done;
++    }
++    CMINVOKECOMMANDINFO command = {0};
++    command.cbSize = sizeof command;
++    command.fMask = CMIC_MASK_NOASYNC;
++    command.lpVerb = "undelete";
++    command.nShow = SW_SHOWNORMAL;
++    /* Do not suppress UI or confirmations (including an existence race). */
++    hr = IContextMenu_InvokeCommand (menu, &command);
++    if (FAILED (hr))
++    {
++        shell_error (error, "Restore selected Recycle Bin item", hr);
++        goto done;
++    }
++    /* Native handlers may ignore NOASYNC; verify both the original path and
++     * disappearance of the exact item after the command (bounded wait). */
++    {
++        g_autoptr (GFile) original = g_file_new_for_path (match->original_path);
++        for (guint attempt = 0; attempt < 30; attempt++)
++        {
++            g_autoptr (GError) list_error = NULL;
++            g_autoptr (GPtrArray) snapshot = nautilus_win32_trash_list (NULL, &list_error);
++            if (snapshot != NULL)
++            {
++                gboolean still_present = FALSE;
++                for (guint i = 0; i < snapshot->len; i++)
++                {
++                    NautilusWin32TrashItem *item = g_ptr_array_index (snapshot, i);
++                    if (g_str_equal (item->id, id))
++                    {
++                        still_present = TRUE;
++                        break;
++                    }
++                }
++                if (!still_present && g_file_query_exists (original, NULL))
++                {
++                    ok = TRUE;
++                    break;
++                }
++            }
++            g_usleep (100 * 1000);
++        }
++        if (!ok)
++        {
++            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                                 "Windows did not confirm restoration; refresh the Recycle Bin before retrying");
++        }
++    }
++done:
++    if (menu != NULL) IContextMenu_Release (menu);
++    if (selected != NULL) IShellItem_Release (selected);
++    if (enumerator != NULL) IEnumShellItems_Release (enumerator);
++    CoUninitialize ();
++    return ok;
++}
++#endif
+diff --git a/src/nautilus-win32-trash.h b/src/nautilus-win32-trash.h
+new file mode 100644
+index 0000000..29f1548
+--- /dev/null
++++ b/src/nautilus-win32-trash.h
+@@ -0,0 +1,31 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++#include <gio/gio.h>
++
++#ifdef G_OS_WIN32
++/* A snapshot of a Shell Recycle Bin item, independent of COM apartment lifetime.
++ * id is an opaque SHA-256 identity, not a local file name or parsed PIDL. */
++typedef struct
++{
++    char *id;
++    char *display_name;
++    char *original_path;
++    gboolean directory;
++    gboolean has_size;
++    guint64 size;
++    gint64 deleted_unix;
++} NautilusWin32TrashItem;
++
++void nautilus_win32_trash_item_free (NautilusWin32TrashItem *item);
++G_DEFINE_AUTOPTR_CLEANUP_FUNC (NautilusWin32TrashItem, nautilus_win32_trash_item_free)
++
++/* Call on a worker thread. Returns an owned array of owned items, or NULL on
++ * failure. Empty array is a successful empty Recycle Bin snapshot. */
++GPtrArray *nautilus_win32_trash_list (GCancellable *cancellable, GError **error);
++
++/* Re-enumerates actual Shell items and invokes the native restore verb on
++ * precisely the matching identity. Refuses an occupied destination, never
++ * suppresses Shell collision confirmation, does not move $R/$I files. */
++gboolean nautilus_win32_trash_restore (const char *id, GCancellable *cancellable,
++                                       GError **error);
++#endif
+diff --git a/test/displayless/meson.build b/test/displayless/meson.build
+index 8d76e19..971bcf0 100644
+--- a/test/displayless/meson.build
++++ b/test/displayless/meson.build
+@@ -22,6 +22,12 @@ tests = {
+   'test-ui-utilities': {},
+ }
+ 
++if host_machine.system() == 'windows'
++  tests += {
++    'test-win32-recycle-bin': {'is_parallel': false},
++  }
++endif
++
+ if host_machine.system() != 'windows'
+   tests += {
+     'test-nautilus-search-engine-localsearch': {
+diff --git a/test/displayless/test-win32-recycle-bin.c b/test/displayless/test-win32-recycle-bin.c
+new file mode 100644
+index 0000000..ec48ce5
+--- /dev/null
++++ b/test/displayless/test-win32-recycle-bin.c
+@@ -0,0 +1,185 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#define G_LOG_DOMAIN "test-win32-recycle-bin"
++#include <gio/gio.h>
++#include <string.h>
++#include <src/nautilus-win32-trash.h>
++
++/* The only destructive operation in this suite is moving our own newly
++ * created disposable fixture into the real Recycle Bin. No bin emptying,
++ * no global configuration, no other user's items. A normal local test run
++ * must skip before creating any fixture. */
++static NautilusWin32TrashItem *
++find_fixture (GPtrArray *items, GFile *original)
++{
++    NautilusWin32TrashItem *match = NULL;
++    for (guint i = 0; i < items->len; i++)
++    {
++        NautilusWin32TrashItem *item = g_ptr_array_index (items, i);
++        if (item->original_path == NULL)
++        {
++            continue;
++        }
++        g_autoptr (GFile) path = g_file_new_for_path (item->original_path);
++        if (g_file_equal (path, original))
++        {
++            g_assert_null (match);
++            match = item;
++        }
++    }
++    return match;
++}
++
++static GPtrArray *
++wait_for_recycled (GFile *a, GFile *b)
++{
++    for (guint attempt = 0; attempt < 30; attempt++)
++    {
++        g_autoptr (GError) error = NULL;
++        g_autoptr (GPtrArray) items = nautilus_win32_trash_list (NULL, &error);
++        g_assert_no_error (error);
++        g_assert_nonnull (items);
++        if (find_fixture (items, a) != NULL && (b == NULL || find_fixture (items, b) != NULL))
++        {
++            return g_steal_pointer (&items);
++        }
++        g_usleep (100 * 1000);
++    }
++    g_error ("CI fixture not found by its exact original path in the real Recycle Bin");
++    return NULL;
++}
++
++static void
++write_fixture (GFile *file, const char *content)
++{
++    g_autoptr (GError) error = NULL;
++    g_assert_true (g_file_replace_contents (file, content, strlen (content), NULL, FALSE,
++                                           G_FILE_CREATE_NONE, NULL, NULL, &error));
++    g_assert_no_error (error);
++}
++
++static void
++check_fixture (GFile *file, const char *expected)
++{
++    g_autoptr (GError) error = NULL;
++    g_autofree char *content = NULL;
++    g_assert_true (g_file_load_contents (file, NULL, &content, NULL, NULL, &error));
++    g_assert_no_error (error);
++    g_assert_cmpstr (content, ==, expected);
++}
++
++static void
++trash_fixture (GFile *file)
++{
++    g_autoptr (GError) error = NULL;
++    g_assert_true (g_file_trash (file, NULL, &error));
++    g_assert_no_error (error);
++    g_assert_false (g_file_query_exists (file, NULL));
++}
++
++static void
++test_recycle_restore (void)
++{
++    if (g_strcmp0 (g_getenv ("GITHUB_ACTIONS"), "true") != 0 ||
++        g_strcmp0 (g_getenv ("RUSTEXPLORER_TEST_RECYCLE"), "1") != 0)
++    {
++        g_test_skip ("Native Recycle Bin test is restricted to explicit disposable Windows CI");
++        return;
++    }
++    g_autoptr (GError) error = NULL;
++    g_autofree char *nonce = g_uuid_string_random ();
++    g_autofree char *root_name = g_strconcat ("RustExplorerRecycleTest-", nonce, NULL);
++    /* The CI runner profile is on the system drive; the scratch/temp volume
++     * may have no configured Recycle Bin. No existing directory is reused. */
++    g_autoptr (GFile) root = g_file_new_build_filename (g_get_home_dir (), root_name, NULL);
++    g_autoptr (GFile) a_dir = g_file_get_child (root, "a");
++    g_autoptr (GFile) b_dir = g_file_get_child (root, "b");
++    g_autoptr (GFile) a = g_file_get_child (a_dir, "Тест-данные.β.txt");
++    g_autoptr (GFile) b = g_file_get_child (b_dir, "Тест-данные.β.txt");
++    g_autoptr (GFile) folder = g_file_get_child (root, "Папка");
++    g_autoptr (GFile) nested = g_file_get_child (folder, "nested.txt");
++    g_assert_true (g_file_make_directory (root, NULL, &error));
++    g_assert_no_error (error);
++    g_assert_true (g_file_make_directory (a_dir, NULL, &error));
++    g_assert_no_error (error);
++    g_assert_true (g_file_make_directory (b_dir, NULL, &error));
++    g_assert_no_error (error);
++    g_assert_true (g_file_make_directory (folder, NULL, &error));
++    g_assert_no_error (error);
++    write_fixture (a, "first payload");
++    write_fixture (b, "second payload");
++    write_fixture (nested, "nested payload");
++    trash_fixture (a);
++    trash_fixture (b);
++    g_autoptr (GPtrArray) items = wait_for_recycled (a, b);
++    NautilusWin32TrashItem *a_item = find_fixture (items, a);
++    NautilusWin32TrashItem *b_item = find_fixture (items, b);
++    g_assert_cmpstr (a_item->id, !=, b_item->id);
++    g_assert_false (a_item->directory);
++    g_assert_false (b_item->directory);
++    g_assert_cmpint (a_item->deleted_unix, >, 0);
++    g_assert_cmpint (b_item->deleted_unix, >, 0);
++    g_test_message ("Two same-name Unicode files enumerated with different opaque identities and exact original paths");
++
++    /* Conflict must leave the existing destination and selected bin entry
++     * untouched. The test removes only its own collision fixture afterwards. */
++    write_fixture (a, "collision guard");
++    g_assert_false (nautilus_win32_trash_restore (a_item->id, NULL, &error));
++    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
++    g_clear_error (&error);
++    check_fixture (a, "collision guard");
++    g_autoptr (GPtrArray) collision_items = wait_for_recycled (a, b);
++    g_assert_cmpstr (find_fixture (collision_items, a)->id, ==, a_item->id);
++    g_assert_true (g_file_delete (a, NULL, &error));
++    g_assert_no_error (error);
++    g_test_message ("Occupied destination refused without overwriting existing bytes");
++
++    g_assert_true (nautilus_win32_trash_restore (a_item->id, NULL, &error));
++    g_assert_no_error (error);
++    check_fixture (a, "first payload");
++    g_assert_false (g_file_query_exists (b, NULL));
++    g_assert_true (nautilus_win32_trash_restore (b_item->id, NULL, &error));
++    g_assert_no_error (error);
++    check_fixture (b, "second payload");
++    g_assert_false (nautilus_win32_trash_restore (a_item->id, NULL, &error));
++    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
++    g_clear_error (&error);
++    g_test_message ("Selected files restored to exact paths with unchanged contents; stale token rejected");
++
++    trash_fixture (folder);
++    g_autoptr (GPtrArray) folders = wait_for_recycled (folder, NULL);
++    NautilusWin32TrashItem *folder_item = find_fixture (folders, folder);
++    g_assert_true (folder_item->directory);
++    g_assert_true (nautilus_win32_trash_restore (folder_item->id, NULL, &error));
++    g_assert_no_error (error);
++    check_fixture (nested, "nested payload");
++    g_test_message ("Native folder restore preserved nested file contents");
++
++    GFile *cleanup[] = { a, b, nested, folder, a_dir, b_dir, root };
++    for (guint i = 0; i < G_N_ELEMENTS (cleanup); i++)
++    {
++        g_assert_true (g_file_delete (cleanup[i], NULL, &error));
++        g_assert_no_error (error);
++    }
++}
++
++static void
++test_reject_invalid (void)
++{
++    g_autoptr (GError) error = NULL;
++    g_assert_false (nautilus_win32_trash_restore ("../not-a-token", NULL, &error));
++    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
++    g_clear_error (&error);
++    g_autoptr (GCancellable) cancelled = g_cancellable_new ();
++    g_cancellable_cancel (cancelled);
++    g_assert_null (nautilus_win32_trash_list (cancelled, &error));
++    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
++}
++
++int
++main (int argc, char **argv)
++{
++    g_test_init (&argc, &argv, NULL);
++    g_test_add_func ("/win32/recycle/invalid-cancelled", test_reject_invalid);
++    g_test_add_func ("/win32/recycle/restore-fixture", test_recycle_restore);
++    return g_test_run ();
++}
+-- 
+2.56.1
+

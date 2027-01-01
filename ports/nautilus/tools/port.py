@@ -37,6 +37,7 @@ PATCHES = (
     "0021-win32-reparse-aware-link-tests.patch",
     "0022-win32-bookmark-sharing-retry.patch",
     "0023-win32-network-place-readiness.patch",
+    "0024-win32-recycle-bin-native-adapter.patch",
 )
 EXPECTED_COMMIT = "e77b8eed669fa68aad6dc50d86e2f971fe591b67"
 EXPECTED_TREE = "1e3295f38644947223c54c4df55aed07494c8cc3"

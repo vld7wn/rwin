@@ -7,7 +7,7 @@ This repository is the source/patch checkpoint. CI builds the original C/GTK app
 
 - `upstream/` — untouched Nautilus 51.2. All 565 Git blobs match the upstream commit.
 - `upstream-manifest.json` — original file names, modes, lengths and blob SHA-1 hashes.
-- `patches/` — twenty-three ordered port patches (including the original three).
+- `patches/` — twenty-four ordered port patches (including the original three).
 - `tools/port.py` — offline verification, non-overwriting preparation and host test.
 - `tests/` — portable Windows filename and logical-drive model tests.
 - `LICENSE` — GNU GPL version 3 text copied from upstream.
@@ -139,3 +139,11 @@ This verified GUI preview is not a standalone distribution or fully qualified
 port; known limitations and remaining acceptance gates are documented in
 `../../docs/explorer/windows-port-acceptance.md`. The exact observed UCRT64
 package command is in the preview's `runtime-packages.txt`.
+
+Patch 0024 adds the native Windows Shell Recycle Bin enumeration/restore
+adapter. It copies typed metadata and hashes the Shell parsing identity,
+re-enumerates actual native items before restoring the selected token, refuses
+occupied destinations, invokes the native `undelete` verb without suppressing
+Shell confirmations, and checks disappearance plus restored original path.
+It does not read or move physical $Recycle.Bin storage. Integration with the
+original Nautilus view is the next stage; native fixture CI is pending.

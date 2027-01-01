@@ -433,3 +433,10 @@ upstream Meson options; Windows configure ещё не делался.
 - https://github.com/vld7wn/rwin/actions/runs/53168219178/artifacts/18414110856
 - Diagnostics (actual window screenshot and smoke JSON): https://github.com/vld7wn/rwin/actions/runs/53168219178/artifacts/18412579253
 - Preview acceptance: first native GUI startup/localization/normal close gate passes. Remaining Windows-specific functionality and full feature/real-machine resource acceptance are tracked in `windows-port-acceptance.md`.
+
+## Native Recycle Bin adapter — patch 0024
+
+- Windows Shell virtual known folder enumeration via IShellItem/IEnumShellItems, `System.Recycle.DeletedFrom`, `System.Recycle.DateDeleted`, `System.Size`; opaque SHA-256 identity from native parsing identity and deletion metadata. COM objects stay within their worker apartment. No raw PIDLs decoded from input and no direct reads/writes of private $Recycle.Bin locations.
+- Restore searches fresh native items for the exact unique identity, refuses existing/inaccessible destination, uses Shell's canonical `undelete` command without suppressing confirmation, and verifies destination exists and token disappeared. Invalid and stale tokens fail closed. No UI integration claim yet.
+- New native test is opt-in only on disposable GitHub Actions: two same-name Unicode files from distinct directories, occupied destination protection, exact restored bytes, stale token rejection, nested directory restore. Tests create unique own fixtures; never empty the Recycle Bin. Pending Windows compilation/runtime verification. Existing native GUI checkpoint remains the last confirmed whole-app build.
+- API references: https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid ; https://devblogs.microsoft.com/oldnewthing/20110830-00/?p=9773%2F ; https://devblogs.microsoft.com/oldnewthing/20110901-00/?p=9753%2F ; https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-icontextmenu-invokecommand .
