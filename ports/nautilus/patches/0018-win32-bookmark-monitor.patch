@@ -1,0 +1,158 @@
+From c318e04f95761695a7fd267e0fa05f5d7cb9a125 Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 14:57:59 +0300
+Subject: [PATCH] Monitor bookmark parent directory across Windows atomic
+ replacements
+
+---
+ src/nautilus-bookmark-list.c      | 54 +++++++++++++++++++++++++++++++
+ src/nautilus-file.c               |  4 +++
+ test/displayless/test-bookmarks.c | 10 +++---
+ 3 files changed, 64 insertions(+), 4 deletions(-)
+
+diff --git a/src/nautilus-bookmark-list.c b/src/nautilus-bookmark-list.c
+index 776bb72..c6a8ad4 100644
+--- a/src/nautilus-bookmark-list.c
++++ b/src/nautilus-bookmark-list.c
+@@ -45,6 +45,9 @@ struct _NautilusBookmarkList
+ 
+     GList *list;
+     GFileMonitor *monitor;
++#ifdef G_OS_WIN32
++    guint monitor_reload_id;
++#endif
+     GCancellable *load_cancellable;
+     GCancellable *save_cancellable;
+     gboolean loaded_once;
+@@ -141,6 +144,9 @@ do_finalize (GObject *object)
+ {
+     NautilusBookmarkList *self = NAUTILUS_BOOKMARK_LIST (object);
+ 
++#ifdef G_OS_WIN32
++    g_clear_handle_id (&self->monitor_reload_id, g_source_remove);
++#endif
+     if (self->monitor != NULL)
+     {
+         g_file_monitor_cancel (self->monitor);
+@@ -180,6 +186,17 @@ nautilus_bookmark_list_class_init (NautilusBookmarkListClass *class)
+                       G_TYPE_NONE, 0);
+ }
+ 
++#ifdef G_OS_WIN32
++static gboolean
++reload_monitored_bookmarks (gpointer data)
++{
++    NautilusBookmarkList *self = NAUTILUS_BOOKMARK_LIST (data);
++    self->monitor_reload_id = 0;
++    nautilus_bookmark_list_load_file (self);
++    return G_SOURCE_REMOVE;
++}
++#endif
++
+ static void
+ bookmark_monitor_changed_cb (GFileMonitor      *monitor,
+                              GFile             *child,
+@@ -187,12 +204,28 @@ bookmark_monitor_changed_cb (GFileMonitor      *monitor,
+                              GFileMonitorEvent  eflags,
+                              gpointer           user_data)
+ {
++#ifdef G_OS_WIN32
++    NautilusBookmarkList *self = NAUTILUS_BOOKMARK_LIST (user_data);
++    g_autoptr (GFile) file = nautilus_bookmark_list_get_file ();
++    /* Watch the parent directory: Windows atomic replacement can invalidate
++     * an individual file watch. Coalesce rename/create/change notifications. */
++    if ((child != NULL && g_file_equal (child, file)) ||
++        (other_file != NULL && g_file_equal (other_file, file)))
++    {
++        if (self->monitor_reload_id != 0)
++        {
++            g_source_remove (self->monitor_reload_id);
++        }
++        self->monitor_reload_id = g_timeout_add (150, reload_monitored_bookmarks, self);
++    }
++#else
+     if (eflags == G_FILE_MONITOR_EVENT_CHANGED ||
+         eflags == G_FILE_MONITOR_EVENT_CREATED)
+     {
+         g_return_if_fail (NAUTILUS_IS_BOOKMARK_LIST (NAUTILUS_BOOKMARK_LIST (user_data)));
+         nautilus_bookmark_list_load_file (NAUTILUS_BOOKMARK_LIST (user_data));
+     }
++#endif
+ }
+ 
+ static void
+@@ -200,7 +233,25 @@ nautilus_bookmarks_monitor_file (NautilusBookmarkList *bookmarks)
+ {
+     g_autoptr (GFile) file = nautilus_bookmark_list_get_file ();
+ 
++#ifdef G_OS_WIN32
++    g_autoptr (GFile) parent = g_file_get_parent (file);
++    if (parent == NULL)
++    {
++        return;
++    }
++    const char *path = g_file_peek_path (parent);
++    if (path == NULL || g_mkdir_with_parents (path, 0700) != 0)
++    {
++        return;
++    }
++    bookmarks->monitor = g_file_monitor_directory (parent, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
++#else
+     bookmarks->monitor = g_file_monitor_file (file, 0, NULL, NULL);
++#endif
++    if (bookmarks->monitor == NULL)
++    {
++        return;
++    }
+     g_file_monitor_set_rate_limit (bookmarks->monitor, 1000);
+     g_signal_connect_object (bookmarks->monitor, "changed",
+                              G_CALLBACK (bookmark_monitor_changed_cb), bookmarks,
+@@ -669,6 +720,9 @@ save_file_async (NautilusBookmarkList *self)
+     GString *bookmark_string = g_string_new (NULL);
+ 
+     /* temporarily disable bookmark file monitoring when writing file */
++#ifdef G_OS_WIN32
++    g_clear_handle_id (&self->monitor_reload_id, g_source_remove);
++#endif
+     if (self->monitor != NULL)
+     {
+         g_file_monitor_cancel (self->monitor);
+diff --git a/src/nautilus-file.c b/src/nautilus-file.c
+index 1c2cf5e..26ddf17 100644
+--- a/src/nautilus-file.c
++++ b/src/nautilus-file.c
+@@ -7348,6 +7348,10 @@ nautilus_file_is_archive (NautilusFile *file)
+     /* GIO exposes extension-based content types on Windows, while Autoar
+      * accepts MIME names. Compound archives cannot be identified via .xz
+      * alone. Only advertise extraction, never trust the suffix as content. */
++    if (nautilus_file_is_directory (file))
++    {
++        return FALSE;
++    }
+     g_autofree char *name = g_utf8_casefold (nautilus_file_get_name (file), -1);
+     static const struct { const char *suffix; const char *mime; } archive_types[] = {
+         { ".tar.xz", "application/x-xz-compressed-tar" },
+diff --git a/test/displayless/test-bookmarks.c b/test/displayless/test-bookmarks.c
+index c40f2bf..c373e29 100644
+--- a/test/displayless/test-bookmarks.c
++++ b/test/displayless/test-bookmarks.c
+@@ -216,10 +216,12 @@ test_bookmark_list_changed_signal_external (void)
+     g_autoptr (GFile) bookmarks_list_file = setup_tmp_bookmarks_file (tmp_dir);
+     g_autoptr (NautilusBookmarkList) list = NULL;
+     ChangedSignalTestData test_data = { 0, 0 };
+-    g_autoptr (GFile) tmp_bookmark = g_file_new_for_path ("/tmp/file1");
+-    g_autoptr (GFile) external_bookmark = g_file_new_for_path ("/tmp/external");
+-    const char *old_content = "file:///tmp/file1 File1\n";
+-    const char *new_content = "file:///tmp/external External\n";
++    g_autoptr (GFile) tmp_bookmark = g_file_new_build_filename (tmp_dir, "file1", NULL);
++    g_autoptr (GFile) external_bookmark = g_file_new_build_filename (tmp_dir, "external", NULL);
++    g_autofree char *old_uri = g_file_get_uri (tmp_bookmark);
++    g_autofree char *new_uri = g_file_get_uri (external_bookmark);
++    g_autofree char *old_content = g_strdup_printf ("%s File1\n", old_uri);
++    g_autofree char *new_content = g_strdup_printf ("%s External\n", new_uri);
+     g_autoptr (GError) error = NULL;
+ 
+     g_assert_true (g_file_query_exists (bookmarks_list_file, NULL));
+-- 
+2.56.1
+

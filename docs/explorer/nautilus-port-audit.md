@@ -344,3 +344,10 @@ upstream Meson options; Windows configure ещё не делался.
 - Native GIO Windows content types (.zip/.xz) differed from Linux MIME type assertions. 0017 adapts tests to that platform representation while retaining archive extract/undo/redo tests, and maps compound filename suffixes explicitly for Autoar recognition. Actual archive bytes must still pass libarchive.
 - Links crashed in headless dialog error handling; external bookmark-change test timed out. Both remain under investigation.
 - https://github.com/vld7wn/rwin/actions/runs/53134062777
+
+## 0018 — Windows bookmark external-change monitoring
+
+- External-change test now uses real temporary Windows paths converted by GFile to URIs, not hardcoded Unix /tmp URIs.
+- Windows watches the bookmark parent directory for replacements and coalesces notifications with a single 150 ms debounce. Pending callbacks are cancelled on save/finalization; no polling or background timer when idle.
+- Directories with archive-looking names are not advertised as archives.
+- Native monitor behavior still requires CI verification.
