@@ -313,3 +313,11 @@ upstream Meson options; Windows configure ещё не делался.
 - Patch 0014 replaces all twelve uses of uint in the C source/header files with GLib guint (same underlying unsigned int). No functional or UI changes.
 - Ninja CI now collects all independent compiler failures instead of stopping at the first one.
 - https://github.com/vld7wn/rwin/actions/runs/53127222926
+
+## Portable upstream test fixtures (0015)
+
+- Preserve the original test suite, use portable guint and GLib g_rmdir.
+- Seeded GLib test PRNG instead of Linux getrandom syscall for synthetic file fixtures; require full writes.
+- Accept both platform directory separators via G_IS_DIR_SEPARATOR in fixture code.
+- No production randomness/security policy or actual application behavior changed.
+- Upstream Windows test execution still requires the complete native link.

@@ -1,0 +1,176 @@
+From 6c49a087f5df6a572d0cf3cb197516fbc22c7cad Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 14:43:55 +0300
+Subject: [PATCH] Keep original Nautilus filesystem test fixtures portable
+
+---
+ test/display/test-files-view.c         | 12 +++++------
+ test/display/test-thumbnails.c         |  2 +-
+ test/displayless/test-bookmarks.c      |  4 ++--
+ test/displayless/test-file-utilities.c |  2 +-
+ test/test-utilities.c                  | 30 +++++++++++++++-----------
+ 5 files changed, 28 insertions(+), 22 deletions(-)
+
+diff --git a/test/display/test-files-view.c b/test/display/test-files-view.c
+index 789b88c..ce0d65f 100644
+--- a/test/display/test-files-view.c
++++ b/test/display/test-files-view.c
+@@ -106,7 +106,7 @@ file_changes_done (NautilusFilesView *view,
+ 
+ static NautilusFilesView *
+ create_view_with_slot (NautilusMode         mode,
+-                       uint                 view_id,
++                       guint                 view_id,
+                        NautilusWindowSlot **slot_out)
+ {
+     NautilusWindowSlot *slot = nautilus_window_slot_new (mode);
+@@ -132,8 +132,8 @@ create_view_with_slot (NautilusMode         mode,
+ static void
+ run_view_zoom_testcase (GSettings   *view_setting,
+                         const gchar *zoom_setting_key,
+-                        uint         default_zoom_level,
+-                        uint         view_id)
++                        guint         default_zoom_level,
++                        guint         view_id)
+ {
+     g_settings_set_enum (view_setting, zoom_setting_key, default_zoom_level);
+ 
+@@ -198,8 +198,8 @@ test_zoom_actions (void)
+     {
+         GSettings *view_setting;
+         const gchar *zoom_setting_key;
+-        uint default_zoom_level;
+-        uint view_id;
++        guint default_zoom_level;
++        guint view_id;
+     } testcases[] =
+     {
+         {
+@@ -216,7 +216,7 @@ test_zoom_actions (void)
+         },
+     };
+ 
+-    for (uint i = 0; i < G_N_ELEMENTS (testcases); i++)
++    for (guint i = 0; i < G_N_ELEMENTS (testcases); i++)
+     {
+         run_view_zoom_testcase (testcases[i].view_setting,
+                                 testcases[i].zoom_setting_key,
+diff --git a/test/display/test-thumbnails.c b/test/display/test-thumbnails.c
+index e859350..a09fe07 100644
+--- a/test/display/test-thumbnails.c
++++ b/test/display/test-thumbnails.c
+@@ -100,7 +100,7 @@ test_thumbnail_test_queue (void)
+     guint n_images = MAX (g_get_num_processors (), 4);
+     g_autoptr (GPtrArray) cancellables_array = g_ptr_array_new_with_free_func ((GDestroyNotify) g_object_unref);
+ 
+-    for (uint i = 0; i < 2 * n_images; i++)
++    for (guint i = 0; i < 2 * n_images; i++)
+     {
+         g_strv_builder_take (strv_builder, g_strdup_printf ("image_%u.png", i + 1));
+     }
+diff --git a/test/displayless/test-bookmarks.c b/test/displayless/test-bookmarks.c
+index 22eff27..c40f2bf 100644
+--- a/test/displayless/test-bookmarks.c
++++ b/test/displayless/test-bookmarks.c
+@@ -119,8 +119,8 @@ test_bookmark_list_basic (void)
+ 
+ typedef struct
+ {
+-    uint signal_count;
+-    uint expected_signal_count;
++    guint signal_count;
++    guint expected_signal_count;
+ } ChangedSignalTestData;
+ 
+ static void
+diff --git a/test/displayless/test-file-utilities.c b/test/displayless/test-file-utilities.c
+index 19170b2..bc740f8 100644
+--- a/test/displayless/test-file-utilities.c
++++ b/test/displayless/test-file-utilities.c
+@@ -107,7 +107,7 @@ get_files_for_names (const GStrv files_names)
+         g_autofree gchar *uri = g_strconcat ("file:///", name, NULL);
+         NautilusFile *file = nautilus_file_get_by_uri (uri);
+ 
+-        if (name[strlen (name) - 1] == G_DIR_SEPARATOR)
++        if (G_IS_DIR_SEPARATOR (name[strlen (name) - 1]))
+         {
+             /* Info about the file type being a directory need to be set manually. */
+             file->details->type = G_FILE_TYPE_DIRECTORY;
+diff --git a/test/test-utilities.c b/test/test-utilities.c
+index f3c7c82..0380943 100644
+--- a/test/test-utilities.c
++++ b/test/test-utilities.c
+@@ -8,10 +8,8 @@
+ 
+ #include "test-utilities.h"
+ 
+-#include <sched.h>
+-#include <sys/random.h>
+-#include <sys/types.h>
+-#include <sys/wait.h>
++#include <errno.h>
++#include <glib/gstdio.h>
+ #include <nautilus-file.h>
+ #include <src/nautilus-file-undo-manager.h>
+ #include <src/nautilus-file-utilities.h>
+@@ -40,7 +38,7 @@ test_clear_tmp_dir (void)
+         g_autoptr (GFile) tmp_dir = g_file_new_for_path (nautilus_tmp_dir);
+ 
+         empty_directory_by_prefix (tmp_dir, "");
+-        rmdir (nautilus_tmp_dir);
++        g_rmdir (nautilus_tmp_dir);
+         g_clear_pointer (&nautilus_tmp_dir, g_free);
+     }
+ }
+@@ -135,7 +133,8 @@ file_hierarchy_create (const GStrv  hier,
+     {
+         g_autoptr (GFile) file = NULL;
+         g_autoptr (GString) file_path = g_string_new (hier[i]);
+-        gboolean is_directory = g_str_has_suffix (file_path->str, G_DIR_SEPARATOR_S);
++        gboolean is_directory = file_path->len > 0 &&
++                                G_IS_DIR_SEPARATOR (file_path->str[file_path->len - 1]);
+ 
+         g_string_replace (file_path, "%s", substitution, 0);
+         g_string_prepend (file_path, G_DIR_SEPARATOR_S);
+@@ -588,12 +587,19 @@ create_random_file (GFile *file,
+          chunk_size > 0;
+          chunk_size = size >= max_chunk_size ? max_chunk_size : size)
+     {
+-        gssize written_size = getrandom (random_buffer, chunk_size, 0);
+-
+-        g_assert_cmpint (written_size, >, 0);
++        /* Test fixtures do not use cryptographic randomness. Use the GLib
++         * test PRNG so the seed is reproducible and no Linux syscall is needed. */
++        for (gsize i = 0; i < chunk_size; i++)
++        {
++            random_buffer[i] = (gchar) g_test_rand_int_range (0, 256);
++        }
+ 
+-        g_output_stream_write (G_OUTPUT_STREAM (stream), random_buffer, written_size, NULL, &error);
++        gsize written_size = 0;
++        g_assert_true (g_output_stream_write_all (G_OUTPUT_STREAM (stream),
++                                                 random_buffer, chunk_size,
++                                                 &written_size, NULL, &error));
+         g_assert_no_error (error);
++        g_assert_cmpuint (written_size, ==, chunk_size);
+ 
+         size -= written_size;
+     }
+@@ -625,12 +631,12 @@ file_load_attributes (NautilusFile       *file,
+ static void *
+ tile_memory (void  *data,
+              gsize  size,
+-             uint   n)
++             guint   n)
+ {
+     char *buffer = g_malloc (size * n);
+     char *ptr = buffer;
+ 
+-    for (uint i = 0; i < n; i++, ptr += size)
++    for (guint i = 0; i < n; i++, ptr += size)
+     {
+         memcpy (ptr, data, size);
+     }
+-- 
+2.56.1
+
