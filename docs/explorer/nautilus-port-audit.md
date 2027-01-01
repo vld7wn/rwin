@@ -335,3 +335,12 @@ upstream Meson options; Windows configure ещё не делался.
 - CI stages only actually linked x64 PE outputs and requires Autoar original source SHA-256, compiled schema and Russian translation.
 - Bundle: app/extension/Autoar binaries alongside full original sources, license, ordered port/dependency patches and tools; no redistributed MSYS2 runtime packages. This is a developer snapshot requiring compatible UCRT64 dependencies, not a release or standalone ZIP.
 - CI captures version startup separately and retains compile/test diagnostics even if tests fail. It does not claim GUI success from a CLI version check.
+
+## CI run 53134062777 — first native executable
+
+- 314/314 Ninja tasks completed; RustExplorer.exe linked in Windows UCRT64 at 11:52:22 UTC.
+- Native upstream tests: 13/17 suites passed (directory/file metadata, copy/move/rename/trash-or-delete, filename utilities, search models, UI utilities). Three failed, one timed out.
+- POSIX permission assertions contradicted the intentional Win32 rejection; 0017 checks the actual error and preservation of existing mode instead. Real NTFS ACL editing remains through the native Properties API, not chmod.
+- Native GIO Windows content types (.zip/.xz) differed from Linux MIME type assertions. 0017 adapts tests to that platform representation while retaining archive extract/undo/redo tests, and maps compound filename suffixes explicitly for Autoar recognition. Actual archive bytes must still pass libarchive.
+- Links crashed in headless dialog error handling; external bookmark-change test timed out. Both remain under investigation.
+- https://github.com/vld7wn/rwin/actions/runs/53134062777
