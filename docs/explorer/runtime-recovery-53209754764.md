@@ -1,0 +1,3 @@
+# RustExplorer — one-time runtime bootstrap packaging recovery
+
+CI 53209754764 compiled and ran the original Nautilus/native recycle tests and GUI successfully. The runtime planner then rejected a valid MSYS2 Vulkan package filename containing `~`. The corrected parser accepts that character while preserving the name prefix, repository, size and digest validation. A standalone one-time recovery workflow reuses only the exact linked development artifact from that run, verifies all of its original hashes, replaces the two packaging source files changed by the correction, and exercises the official local runtime download without recompiling. The ordinary full workflow also runs for the code change.

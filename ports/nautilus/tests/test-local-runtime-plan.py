@@ -32,6 +32,7 @@ class PlanTests(unittest.TestCase):
     def test_reject_bad_package(self):
         good = 'mingw-w64-ucrt-x86_64-gtk4|4.24.2-1|mingw-w64-ucrt-x86_64-gtk4-4.24.2-1-any.pkg.tar.zst|' + 'a'*64 + '|1000|ucrt64'
         self.assertEqual(len(plan.parse_plan(good)), 1)
+        self.assertEqual(len(plan.parse_plan(good.replace('4.24.2-1', '1~4.24.2-1'))), 1)
         for bad in (good.replace('|ucrt64','|mingw64'), good.replace('a'*64,'abc'),
                     good.replace('.pkg.tar.zst','.zip'), good.replace('|1000|','|0|'), good+'\n'+good):
             with self.assertRaises(ValueError):

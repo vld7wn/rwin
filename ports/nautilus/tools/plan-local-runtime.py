@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 PACKAGE = re.compile(r'mingw-w64-ucrt-x86_64-[a-z0-9+._-]+')
-ARCHIVE = re.compile(r'mingw-w64-ucrt-x86_64-[A-Za-z0-9+._-]+\.pkg\.tar\.zst')
+ARCHIVE = re.compile(r'mingw-w64-ucrt-x86_64-[A-Za-z0-9+._~-]+\.pkg\.tar\.zst')
 HEX = re.compile(r'[0-9a-f]{64}')
 HELPERS = {'glib-compile-schemas.exe', 'gdk-pixbuf-query-loaders.exe', 'gio-querymodules.exe',
            'update-mime-database.exe', 'gtk4-update-icon-cache.exe', 'fc-cache.exe'}

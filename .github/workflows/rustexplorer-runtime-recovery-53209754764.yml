@@ -1,0 +1,79 @@
+name: RustExplorer - runtime bootstrap recovery 53209754764
+on:
+  push:
+    branches: [feature/rustexplorer-nautilus-51.2]
+    paths: ['docs/explorer/runtime-recovery-53209754764.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recovery:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustexplorer-ucrt64-linked-development
+          path: _runtime-recovery-preview
+          repository: vld7wn/rwin
+          run-id: 53209754764
+          github-token: ${{ github.token }}
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-libarchive
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-libadwaita
+            mingw-w64-ucrt-x86_64-glycin
+            mingw-w64-ucrt-x86_64-icu
+            mingw-w64-ucrt-x86_64-blueprint-compiler
+      - name: Verify the prior linked artifact and update its packaging source only
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cd _runtime-recovery-preview
+          sha256sum -c SHA256SUMS.txt > ../_recovery-sha-check.log
+          cd ..
+          cp ports/nautilus/tools/plan-local-runtime.py _runtime-recovery-preview/source/nautilus-port/tools/
+          cp ports/nautilus/tests/test-local-runtime-plan.py _runtime-recovery-preview/source/nautilus-port/tests/
+          python ports/nautilus/tests/test-local-runtime-plan.py
+          python ports/nautilus/tools/plan-local-runtime.py \
+            --preview _runtime-recovery-preview --runtime "$(cygpath -w /ucrt64)" \
+            --audit _runtime-recovery-preview/runtime-audit.json | tee _recovery-plan.log
+      - name: Download exact packages into an isolated copy and test native GUI
+        shell: msys2 {0}
+        timeout-minutes: 18
+        run: |
+          set -euo pipefail
+          cp -a _runtime-recovery-preview '_runtime recovery smoke'
+          powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/test-local-runtime.ps1)" \
+            -Preview "$(cygpath -w '_runtime recovery smoke')"
+          mkdir -p _recovery-logs
+          powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/smoke-window.ps1)" \
+            -Preview "$(cygpath -w '_runtime recovery smoke')" -Logs "$(cygpath -w _recovery-logs)" \
+            -Runtime "$(cygpath -w '_runtime recovery smoke/runtime/ucrt64')" -Language ru
+      - name: Retain verified download-enabled development ZIP
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustexplorer-user-local-runtime-development
+          path: _runtime-recovery-preview/
+          include-hidden-files: true
+      - name: Retain diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustexplorer-runtime-recovery-diagnostics
+          path: |
+            _recovery-sha-check.log
+            _recovery-plan.log
+            _recovery-logs/
+          if-no-files-found: warn
