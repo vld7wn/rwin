@@ -43,6 +43,7 @@ PATCHES = (
     "0027-win32-recycle-operation-boundary.patch",
     "0028-win32-populated-trash-gui-fixture.patch",
     "0029-win32-canonical-recycle-capture.patch",
+    "0030-win32-native-trash-undo-redo.patch",
 )
 EXPECTED_COMMIT = "e77b8eed669fa68aad6dc50d86e2f971fe591b67"
 EXPECTED_TREE = "1e3295f38644947223c54c4df55aed07494c8cc3"

@@ -103,6 +103,8 @@ jobs:
           grep -F 'Native folder restore preserved nested file contents' _rustexplorer-logs/full-displayless-testlog.txt
           grep -F 'Native directory monitor reports creation and removal of the exact folder identity' _rustexplorer-logs/full-displayless-testlog.txt
           grep -F 'Native operation boundary returned exact distinct tokens for two generations at the same path' _rustexplorer-logs/full-displayless-testlog.txt
+          grep -F 'Ordinary Nautilus trash job published exact Undo, Redo and second Undo records' _rustexplorer-logs/full-displayless-testlog.txt
+          grep -F 'Native Redo refused an externally replaced path before touching any selection' _rustexplorer-logs/full-displayless-testlog.txt
           meson test -C _rustexplorer-build --print-errorlogs --repeat 10 --num-processes 1 test-bookmarks
       - name: Stage linked development snapshot with corresponding source
         if: always()

@@ -177,3 +177,11 @@ virtual Recycle Bin before reading typed original metadata. It refuses zero
 or multiple matches and does not guess by original path/time. The original
 view now displays the full original basename, not a Shell path with hidden
 file extension. Pending Windows verification.
+
+CI 53194262386 verified patch 0029 (18/18 displayless suites) and the
+actual populated Russian trash window. Patch 0030 connects native exact
+identity capture to ordinary Windows trash jobs and the original Nautilus
+Undo/Redo manager. Redo checks the original file identity before any
+selection is touched. A failure stops rather than guessing or permanently
+deleting. Native opt-in CI now exercises the ordinary operation and Undo/Redo
+manager with unique disposable fixtures; Windows verification pending.

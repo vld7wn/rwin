@@ -1,0 +1,688 @@
+From 89b377e68131139887b751bb814d12a892e3b99f Mon Sep 17 00:00:00 2001
+From: RustExplorer local port <rustexplorer@localhost>
+Date: Fri, 1 Jan 2027 23:54:56 +0300
+Subject: [PATCH] Wire Windows native Recycle Bin identities into Nautilus Undo
+ and Redo
+
+---
+ src/nautilus-file-operations.c            |  83 ++++++++++-
+ src/nautilus-file-undo-operations.c       | 169 +++++++++++++++++++++-
+ src/nautilus-file-undo-operations.h       |   7 +
+ src/nautilus-win32-trash.c                |  83 ++++++++++-
+ src/nautilus-win32-trash.h                |  10 +-
+ test/displayless/test-win32-recycle-bin.c |  93 ++++++++++++
+ 6 files changed, 433 insertions(+), 12 deletions(-)
+
+diff --git a/src/nautilus-file-operations.c b/src/nautilus-file-operations.c
+index 3165c38..f6fbf82 100644
+--- a/src/nautilus-file-operations.c
++++ b/src/nautilus-file-operations.c
+@@ -72,6 +72,8 @@
+ #include "nautilus-trash-monitor.h"
+ #include "nautilus-ui-utilities.h"
+ #include "nautilus-win32-symlink.h"
++#include "nautilus-win32-trash.h"
++#include "nautilus-win32-trash-gfile.h"
+ 
+ #ifdef GDK_WINDOWING_X11
+ #include <gdk/x11/gdkx.h>
+@@ -1676,9 +1678,11 @@ trash_file (CommonJob     *job,
+ {
+     g_autoptr (GError) error = NULL;
+     g_autofree char *primary = NULL;
++#ifndef G_OS_WIN32
+     const char *secondary = NULL;
+     const char *details = NULL;
+     int response;
++#endif
+     g_autofree gchar *basename = NULL;
+ 
+     if (should_skip_file (job, file))
+@@ -1686,20 +1690,51 @@ trash_file (CommonJob     *job,
+         return FALSE;
+     }
+ 
++#ifdef G_OS_WIN32
++    g_autofree char *identity = nautilus_win32_trash_file_identity (file);
++    g_autofree char *token = identity != NULL
++                            ? nautilus_win32_trash_recycle_checked (file, identity, job->cancellable, &error)
++                            : nautilus_win32_trash_recycle_capture (file, job->cancellable, &error);
++    nautilus_win32_trash_invalidate ();
++    if (token != NULL)
++#else
+     if (g_file_trash (file, job->cancellable, &error))
++#endif
+     {
+         transfer_info->num_files++;
+         nautilus_file_changes_queue_file_removed (file);
+ 
+         if (job->undo_info != NULL)
+         {
++#ifdef G_OS_WIN32
++            nautilus_file_undo_info_trash_add_native (NAUTILUS_FILE_UNDO_INFO_TRASH (job->undo_info), file, token, identity);
++#else
+             nautilus_file_undo_info_trash_add_file (NAUTILUS_FILE_UNDO_INFO_TRASH (job->undo_info), file);
++#endif
+         }
+ 
+         report_trash_progress (job, source_info, transfer_info);
+         return TRUE;
+     }
+ 
++#ifdef G_OS_WIN32
++    /* Capture may fail AFTER Shell moved the item. Never offer permanent
++     * deletion, retry the same path or publish an unverified undo record. */
++    if (!g_file_query_exists (file, NULL))
++    {
++        nautilus_file_changes_queue_file_removed (file);
++    }
++    if (job->parent_window != NULL && !g_cancellable_is_cancelled (job->cancellable))
++    {
++        basename = get_basename (file);
++        primary = g_strdup_printf ("%s — %s", _("Error while moving files to trash."), basename);
++        run_dialog (job, primary, NULL, error != NULL ? error->message : NULL, RESPONSE_CANCEL);
++    }
++    ((DeleteJob *) job)->user_cancel = TRUE;
++    /* Retain only previously confirmed records in a partially finished job. */
++    g_cancellable_cancel (job->cancellable);
++    return FALSE;
++#else
+     if (job->skip_all_error)
+     {
+         return FALSE;
+@@ -1764,6 +1799,7 @@ trash_file (CommonJob     *job,
+     }
+ 
+     return TRUE;
++#endif
+ }
+ 
+ static void
+@@ -1903,11 +1939,46 @@ delete_task_done (GObject      *source_object,
+         g_hash_table_unref (debuting_uris);
+     }
+ 
++#ifdef G_OS_WIN32
++    if (job->common.undo_info != NULL)
++    {
++        g_autoptr (GList) recorded = nautilus_file_undo_info_trash_get_files (
++            NAUTILUS_FILE_UNDO_INFO_TRASH (job->common.undo_info));
++        if (recorded == NULL)
++        {
++            g_clear_object (&job->common.undo_info);
++            nautilus_file_undo_manager_set_action (NULL);
++        }
++    }
++#endif
+     finalize_common ((CommonJob *) job);
+ 
+     nautilus_file_changes_consume_changes ();
+ }
+ 
++#ifdef G_OS_WIN32
++/* Upstream displayless tests intentionally delete scratch fixtures directly.
++ * A separate opt-in CI fixture exercises the real ordinary trash job. */
++static gboolean
++win32_test_native_trash_fixture (GFile *file)
++{
++    if (!g_test_initialized () ||
++        g_strcmp0 (g_getenv ("GITHUB_ACTIONS"), "true") != 0 ||
++        g_strcmp0 (g_getenv ("RUSTEXPLORER_TEST_RECYCLE"), "1") != 0)
++    {
++        return FALSE;
++    }
++    g_autoptr (GFile) parent = g_file_get_parent (file);
++    g_autoptr (GFile) ancestor = parent != NULL ? g_file_get_parent (parent) : NULL;
++    g_autoptr (GFile) home = g_file_new_for_path (g_get_home_dir ());
++    g_autofree char *name = parent != NULL ? g_file_get_basename (parent) : NULL;
++    const char *prefix = "RustExplorerRecycleTest-undo-";
++    return ancestor != NULL && g_file_equal (ancestor, home) &&
++           name != NULL && g_str_has_prefix (name, prefix) &&
++           g_uuid_string_is_valid (name + strlen (prefix));
++}
++#endif
++
+ static void
+ trash_or_delete_internal (GTask        *task,
+                           gpointer      source_object,
+@@ -1942,7 +2013,11 @@ trash_or_delete_internal (GTask        *task,
+             must_confirm_delete_in_trash = TRUE;
+             to_delete_files = g_list_prepend (to_delete_files, file);
+         }
+-        else if (can_delete_without_confirm (file))
++        else if (can_delete_without_confirm (file)
++#ifdef G_OS_WIN32
++                 && !(job->try_trash && win32_test_native_trash_fixture (file))
++#endif
++                )
+         {
+             to_delete_files = g_list_prepend (to_delete_files, file);
+         }
+@@ -2022,16 +2097,10 @@ setup_delete_job (GList                          *files,
+         inhibit_power_manager ((CommonJob *) job, _("Deleting Files"));
+     }
+ 
+-#ifndef G_OS_WIN32
+     if (!nautilus_file_undo_manager_is_operating () && try_trash)
+     {
+         job->common.undo_info = nautilus_file_undo_info_trash_new (g_list_length (files));
+     }
+-#endif
+-    /* Windows restore uses exact Shell entry identities, not the upstream
+-     * path/time heuristic. Do not publish a guessed trash undo record until
+-     * native recycling captures that identity at the operation boundary. */
+-
+     return job;
+ }
+ 
+diff --git a/src/nautilus-file-undo-operations.c b/src/nautilus-file-undo-operations.c
+index 50308cd..90fcf82 100644
+--- a/src/nautilus-file-undo-operations.c
++++ b/src/nautilus-file-undo-operations.c
+@@ -33,6 +33,12 @@
+ #include "nautilus-batch-rename-dialog.h"
+ #include "nautilus-scheme.h"
+ #include "nautilus-tag-manager.h"
++#ifdef G_OS_WIN32
++#include "nautilus-win32-trash.h"
++#include "nautilus-win32-trash-gfile.h"
++#include "nautilus-file-changes-queue.h"
++#include "nautilus-ui-utilities.h"
++#endif
+ 
+ 
+ /* Since we use g_get_current_time for setting "orig_trash_time" in the undo
+@@ -1635,6 +1641,145 @@ trash_strings_func (NautilusFileUndoInfo  *info,
+     *redo_label = g_strdup (_("_Redo Trash"));
+ }
+ 
++#ifdef G_OS_WIN32
++typedef struct
++{
++    char *token;
++    char *identity;
++} NativeTrashRecord;
++
++static void
++native_trash_record_free (gpointer data)
++{
++    NativeTrashRecord *record = data;
++    g_free (record->token);
++    g_free (record->identity);
++    g_free (record);
++}
++
++static void
++native_trash_apply_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
++{
++    NautilusFileUndoInfoTrash *self = source;
++    gboolean undo = GPOINTER_TO_INT (data);
++    GHashTableIter iter;
++    gpointer key, value;
++    g_autoptr (GError) error = NULL;
++
++    if (g_hash_table_size (self->trashed) == 0)
++    {
++        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "No verified Recycle Bin records");
++        return;
++    }
++    /* Preflight every redo object before modifying any. The Shell progress
++     * sink checks identity a second time at the operation boundary. */
++    if (!undo)
++    {
++        g_hash_table_iter_init (&iter, self->trashed);
++        while (g_hash_table_iter_next (&iter, &key, &value))
++        {
++            NativeTrashRecord *record = value;
++            g_autofree char *current = nautilus_win32_trash_file_identity (key);
++            if (record->identity == NULL || g_strcmp0 (current, record->identity) != 0)
++            {
++                g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED,
++                                         "The original object has changed or its identity is unavailable");
++                return;
++            }
++        }
++    }
++
++    g_hash_table_iter_init (&iter, self->trashed);
++    while (g_hash_table_iter_next (&iter, &key, &value))
++    {
++        GFile *file = key;
++        NativeTrashRecord *record = value;
++        if (undo)
++        {
++            if (!nautilus_win32_trash_restore (record->token, cancellable, &error))
++            {
++                break;
++            }
++            nautilus_file_changes_queue_file_added (file);
++            /* A native restore has succeeded, even if a different filesystem
++             * cannot provide the original ID. In that case disable redo. */
++            g_autofree char *current = nautilus_win32_trash_file_identity (file);
++            if (record->identity != NULL && g_strcmp0 (current, record->identity) != 0)
++            {
++                g_clear_pointer (&record->identity, g_free);
++            }
++        }
++        else
++        {
++            g_autofree char *token = nautilus_win32_trash_recycle_checked (file, record->identity, cancellable, &error);
++            if (token == NULL)
++            {
++                if (!g_file_query_exists (file, NULL))
++                {
++                    nautilus_file_changes_queue_file_removed (file);
++                }
++                break;
++            }
++            g_free (record->token);
++            record->token = g_steal_pointer (&token);
++            nautilus_file_changes_queue_file_removed (file);
++        }
++    }
++
++    /* A partial failure is deliberately not treated as a successful Undo
++     * transaction. The manager clears the action, never repeats a subset. */
++    if (error != NULL)
++    {
++        g_task_return_error (task, g_steal_pointer (&error));
++    }
++    else
++    {
++        g_task_return_boolean (task, TRUE);
++    }
++}
++
++static void
++native_trash_apply_ready (GObject *source, GAsyncResult *res, gpointer data)
++{
++    GtkWindow *parent = data;
++    g_autoptr (GError) error = NULL;
++    gboolean success = g_task_propagate_boolean (G_TASK (res), &error);
++    nautilus_win32_trash_invalidate ();
++    nautilus_file_changes_consume_changes ();
++    if (!success && error != NULL && parent != NULL)
++    {
++        gboolean undo = GPOINTER_TO_INT (g_task_get_task_data (G_TASK (res)));
++        nautilus_show_ok_dialog (undo ? _("The item cannot be restored from trash") :
++                                        _("Error while moving files to trash."),
++                                 error->message, GTK_WIDGET (parent));
++    }
++    file_undo_info_complete_apply (NAUTILUS_FILE_UNDO_INFO (source), success, FALSE);
++    g_clear_object (&parent);
++}
++
++static void
++native_trash_apply (NautilusFileUndoInfo *info, GtkWindow *parent, gboolean undo)
++{
++    g_autoptr (GTask) task = g_task_new (info, NULL, native_trash_apply_ready,
++                                        parent != NULL ? g_object_ref (parent) : NULL);
++    g_task_set_task_data (task, GINT_TO_POINTER (undo), NULL);
++    g_task_run_in_thread (task, native_trash_apply_thread);
++}
++
++static void
++trash_undo_func (NautilusFileUndoInfo *info, GtkWindow *parent_window,
++                 NautilusFileOperationsDBusData *dbus_data)
++{
++    native_trash_apply (info, parent_window, TRUE);
++}
++
++static void
++trash_redo_func (NautilusFileUndoInfo *info, GtkWindow *parent_window,
++                 NautilusFileOperationsDBusData *dbus_data)
++{
++    native_trash_apply (info, parent_window, FALSE);
++}
++#else
+ static void
+ trash_redo_func_callback (GHashTable *debuting_uris,
+                           gboolean    user_cancel,
+@@ -1812,11 +1957,19 @@ trash_undo_func (NautilusFileUndoInfo           *info,
+     trash_retrieve_files_to_restore_async (self, trash_retrieve_files_ready, NULL);
+ }
+ 
++#endif
++
+ static void
+ nautilus_file_undo_info_trash_init (NautilusFileUndoInfoTrash *self)
+ {
+     self->trashed = g_hash_table_new_full (g_file_hash, (GEqualFunc) g_file_equal,
+-                                           g_object_unref, g_free);
++                                           g_object_unref,
++#ifdef G_OS_WIN32
++                                           native_trash_record_free
++#else
++                                           g_free
++#endif
++                                           );
+ }
+ 
+ static void
+@@ -1850,6 +2003,19 @@ nautilus_file_undo_info_trash_new (gint item_count)
+                          NULL);
+ }
+ 
++#ifdef G_OS_WIN32
++void
++nautilus_file_undo_info_trash_add_native (NautilusFileUndoInfoTrash *self,
++                                         GFile *file, const char *token,
++                                         const char *identity)
++{
++    g_return_if_fail (token != NULL);
++    NativeTrashRecord *record = g_new0 (NativeTrashRecord, 1);
++    record->token = g_strdup (token);
++    record->identity = g_strdup (identity);
++    g_hash_table_insert (self->trashed, g_object_ref (file), record);
++}
++#else
+ void
+ nautilus_file_undo_info_trash_add_file (NautilusFileUndoInfoTrash *self,
+                                         GFile                     *file)
+@@ -1860,6 +2026,7 @@ nautilus_file_undo_info_trash_add_file (NautilusFileUndoInfoTrash *self,
+                          g_object_ref (file),
+                          g_memdup2 (&orig_trash_time, sizeof (orig_trash_time)));
+ }
++#endif
+ 
+ GList *
+ nautilus_file_undo_info_trash_get_files (NautilusFileUndoInfoTrash *self)
+diff --git a/src/nautilus-file-undo-operations.h b/src/nautilus-file-undo-operations.h
+index 7119194..db119c1 100644
+--- a/src/nautilus-file-undo-operations.h
++++ b/src/nautilus-file-undo-operations.h
+@@ -166,9 +166,16 @@ G_DECLARE_FINAL_TYPE (NautilusFileUndoInfoTrash, nautilus_file_undo_info_trash,
+                       NautilusFileUndoInfo)
+ 
+ NautilusFileUndoInfo *nautilus_file_undo_info_trash_new (gint item_count);
++#ifndef G_OS_WIN32
+ void nautilus_file_undo_info_trash_add_file (NautilusFileUndoInfoTrash *self,
+                                              GFile                     *file);
++#endif
+ GList *nautilus_file_undo_info_trash_get_files (NautilusFileUndoInfoTrash *self);
++#ifdef G_OS_WIN32
++void nautilus_file_undo_info_trash_add_native (NautilusFileUndoInfoTrash *self,
++                                               GFile *file, const char *token,
++                                               const char *identity);
++#endif
+ 
+ /* recursive permissions */
+ #define NAUTILUS_TYPE_FILE_UNDO_INFO_REC_PERMISSIONS nautilus_file_undo_info_rec_permissions_get_type ()
+diff --git a/src/nautilus-win32-trash.c b/src/nautilus-win32-trash.c
+index 41021bd..236ca30 100644
+--- a/src/nautilus-win32-trash.c
++++ b/src/nautilus-win32-trash.c
+@@ -477,6 +477,51 @@ done:
+     return ok;
+ }
+ 
++/* Identity includes native volume and file ID plus creation time, rather
++ * than the path, size or modification time. Refuse redo if identity cannot
++ * be established. Open metadata only; never follow the final reparse point. */
++char *
++nautilus_win32_trash_file_identity (GFile *source)
++{
++    g_autofree char *path = g_file_get_path (source);
++    g_autofree gunichar2 *wide = path != NULL ? g_utf8_to_utf16 (path, -1, NULL, NULL, NULL) : NULL;
++    if (wide == NULL)
++    {
++        return NULL;
++    }
++    HANDLE file = CreateFileW ((PCWSTR) wide, FILE_READ_ATTRIBUTES,
++                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                               NULL, OPEN_EXISTING,
++                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++    if (file == INVALID_HANDLE_VALUE)
++    {
++        return NULL;
++    }
++    FILE_ID_INFO id = {0};
++    FILE_BASIC_INFO basic = {0};
++    gboolean ok = GetFileInformationByHandleEx (file, FileIdInfo, &id, sizeof id) &&
++                  GetFileInformationByHandleEx (file, FileBasicInfo, &basic, sizeof basic);
++    CloseHandle (file);
++    if (!ok)
++    {
++        return NULL;
++    }
++    gboolean nonzero = FALSE;
++    for (guint i = 0; i < sizeof id.FileId.Identifier; i++)
++    {
++        nonzero |= id.FileId.Identifier[i] != 0;
++    }
++    if (!nonzero)
++    {
++        return NULL;
++    }
++    g_autoptr (GChecksum) hash = g_checksum_new (G_CHECKSUM_SHA256);
++    g_checksum_update (hash, (const guchar *) &id.VolumeSerialNumber, sizeof id.VolumeSerialNumber);
++    g_checksum_update (hash, id.FileId.Identifier, sizeof id.FileId.Identifier);
++    g_checksum_update (hash, (const guchar *) &basic.CreationTime.QuadPart, sizeof basic.CreationTime.QuadPart);
++    return g_strdup (g_checksum_get_string (hash));
++}
++
+ /* IFileOperation supplies the actual newly created Recycle Bin IShellItem
+  * through its per-item progress sink. Do not recover Undo identity by looking
+  * for the newest item with the same original filename. */
+@@ -487,6 +532,8 @@ typedef struct
+     GCancellable *cancellable;
+     IShellItem *source;
+     IShellItem *recycled;
++    GFile *original;
++    char *expected_identity;
+     HRESULT delete_result;
+     guint post_count;
+ } RecycleSink;
+@@ -524,6 +571,8 @@ sink_release (IFileOperationProgressSink *iface)
+         if (sink->source != NULL) IShellItem_Release (sink->source);
+         if (sink->recycled != NULL) IShellItem_Release (sink->recycled);
+         g_clear_object (&sink->cancellable);
++        g_clear_object (&sink->original);
++        g_free (sink->expected_identity);
+         g_free (sink);
+     }
+     return (ULONG) refs;
+@@ -561,6 +610,14 @@ sink_pre_delete (IFileOperationProgressSink *iface, DWORD flags, IShellItem *sou
+     {
+         return E_ABORT;
+     }
++    if (sink->expected_identity != NULL)
++    {
++        g_autofree char *current = nautilus_win32_trash_file_identity (sink->original);
++        if (g_strcmp0 (current, sink->expected_identity) != 0)
++        {
++            return E_ABORT;
++        }
++    }
+     return S_OK;
+ }
+ 
+@@ -684,8 +741,8 @@ capture_token_from_bin (IShellItem *returned, GFile *source, GError **error)
+     return NULL;
+ }
+ 
+-char *
+-nautilus_win32_trash_recycle_capture (GFile *source, GCancellable *cancellable, GError **error)
++static char *
++recycle_capture (GFile *source, const char *identity, GCancellable *cancellable, GError **error)
+ {
+     if (g_cancellable_set_error_if_cancelled (cancellable, error))
+     {
+@@ -714,6 +771,8 @@ nautilus_win32_trash_recycle_capture (GFile *source, GCancellable *cancellable,
+     RecycleSink *sink = g_new0 (RecycleSink, 1);
+     sink->iface.lpVtbl = &recycle_sink_vtable;
+     sink->refs = 1;
++    sink->original = g_object_ref (source);
++    sink->expected_identity = g_strdup (identity);
+     sink->delete_result = E_PENDING;
+     sink->cancellable = cancellable != NULL ? g_object_ref (cancellable) : g_cancellable_new ();
+     char *token = NULL;
+@@ -771,4 +830,24 @@ done:
+     CoUninitialize ();
+     return token;
+ }
++
++char *
++nautilus_win32_trash_recycle_capture (GFile *source, GCancellable *cancellable, GError **error)
++{
++    return recycle_capture (source, NULL, cancellable, error);
++}
++
++char *
++nautilus_win32_trash_recycle_checked (GFile *source, const char *identity,
++                                       GCancellable *cancellable, GError **error)
++{
++    g_autofree char *current = nautilus_win32_trash_file_identity (source);
++    if (identity == NULL || g_strcmp0 (identity, current) != 0)
++    {
++        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                             "The original object has changed or its identity is unavailable");
++        return NULL;
++    }
++    return recycle_capture (source, identity, cancellable, error);
++}
+ #endif
+diff --git a/src/nautilus-win32-trash.h b/src/nautilus-win32-trash.h
+index 79fb236..951ef8f 100644
+--- a/src/nautilus-win32-trash.h
++++ b/src/nautilus-win32-trash.h
+@@ -28,11 +28,17 @@ GPtrArray *nautilus_win32_trash_list (GCancellable *cancellable, GError **error)
+  * suppresses Shell collision confirmation, does not move $R/$I files. */
+ gboolean nautilus_win32_trash_restore (const char *id, GCancellable *cancellable,
+                                        GError **error);
+-/* Experimental operation-boundary capture: asks the Windows Shell to recycle
++/* Operation-boundary capture: asks the Windows Shell to recycle
+  * one native file and returns the exact verified token from PostDeleteItem.
+  * A failure after the Shell begins may still have changed the filesystem;
+- * callers must never retry by permanently deleting. Not yet wired to UI. */
++ * callers must never retry by permanently deleting. */
+ char *nautilus_win32_trash_recycle_capture (GFile *source,
+                                            GCancellable *cancellable,
+                                            GError **error);
++/* Stable native identity of an existing local object; NULL if unavailable.
++ * This does not read the file contents or follow its final reparse point. */
++char *nautilus_win32_trash_file_identity (GFile *source);
++/* Reject a replacement at the original path before asking Shell to recycle. */
++char *nautilus_win32_trash_recycle_checked (GFile *source, const char *identity,
++                                           GCancellable *cancellable, GError **error);
+ #endif
+diff --git a/test/displayless/test-win32-recycle-bin.c b/test/displayless/test-win32-recycle-bin.c
+index 39c04ac..a23baec 100644
+--- a/test/displayless/test-win32-recycle-bin.c
++++ b/test/displayless/test-win32-recycle-bin.c
+@@ -4,6 +4,11 @@
+ #include <string.h>
+ #include <src/nautilus-win32-trash.h>
+ #include <src/nautilus-win32-trash-gfile.h>
++#include <src/nautilus-file-operations.h>
++#include <src/nautilus-file-undo-manager.h>
++#include <src/nautilus-file-undo-operations.h>
++#include <src/nautilus-file-utilities.h>
++#include <src/nautilus-tag-manager.h>
+ 
+ /* The only destructive operation in this suite is moving our own newly
+  * created disposable fixture into the real Recycle Bin. No bin emptying,
+@@ -445,6 +450,93 @@ gui_fixture (const char *verb, const char *manifest_path)
+     return 0;
+ }
+ 
++static void
++wait_for_undo_state (NautilusFileUndoManagerState expected)
++{
++    gint64 deadline = g_get_monotonic_time () + 20 * G_USEC_PER_SEC;
++    while (nautilus_file_undo_manager_is_operating () && g_get_monotonic_time () < deadline)
++    {
++        while (g_main_context_iteration (NULL, FALSE)) {}
++        g_usleep (10 * 1000);
++    }
++    g_assert_false (nautilus_file_undo_manager_is_operating ());
++    g_assert_cmpint (nautilus_file_undo_manager_get_state (), ==, expected);
++}
++
++static void
++test_normal_trash_undo_redo (void)
++{
++    if (g_strcmp0 (g_getenv ("GITHUB_ACTIONS"), "true") != 0 ||
++        g_strcmp0 (g_getenv ("RUSTEXPLORER_TEST_RECYCLE"), "1") != 0)
++    {
++        g_test_skip ("Native undo requires explicitly opted-in disposable CI");
++        return;
++    }
++    nautilus_ensure_extension_points ();
++    g_autoptr (NautilusFileUndoManager) manager = nautilus_file_undo_manager_new ();
++    g_autoptr (NautilusTagManager) tag_manager = nautilus_tag_manager_new_dummy ();
++    g_autoptr (GError) error = NULL;
++    g_autofree char *nonce = g_uuid_string_random ();
++    g_autofree char *name = g_strconcat ("RustExplorerRecycleTest-undo-", nonce, NULL);
++    g_autoptr (GFile) root = g_file_new_build_filename (g_get_home_dir (), name, NULL);
++    g_autoptr (GFile) file = g_file_get_child (root, "Проверка-отмены.txt");
++    g_autoptr (GFile) folder = g_file_get_child (root, "Папка");
++    g_autoptr (GFile) nested = g_file_get_child (folder, "nested.txt");
++    g_autoptr (GFile) held = g_file_get_child (root, "held-original.txt");
++    g_assert_true (g_file_make_directory (root, NULL, &error));
++    g_assert_no_error (error);
++    g_assert_true (g_file_make_directory (folder, NULL, &error));
++    g_assert_no_error (error);
++    write_fixture (file, "original");
++    write_fixture (nested, "nested");
++    GList *files = NULL;
++    files = g_list_append (files, file);
++    files = g_list_append (files, folder);
++
++    nautilus_file_operations_trash_or_delete_sync (files);
++    g_assert_false (g_file_query_exists (file, NULL));
++    g_assert_false (g_file_query_exists (folder, NULL));
++    wait_for_undo_state (NAUTILUS_FILE_UNDO_MANAGER_STATE_UNDO);
++    g_autoptr (GPtrArray) first = wait_for_recycled (file, folder);
++    g_autofree char *first_id = g_strdup (find_fixture (first, file)->id);
++
++    nautilus_file_undo_manager_undo (NULL, NULL);
++    wait_for_undo_state (NAUTILUS_FILE_UNDO_MANAGER_STATE_REDO);
++    check_fixture (file, "original");
++    check_fixture (nested, "nested");
++    nautilus_file_undo_manager_redo (NULL, NULL);
++    wait_for_undo_state (NAUTILUS_FILE_UNDO_MANAGER_STATE_UNDO);
++    g_assert_false (g_file_query_exists (file, NULL));
++    g_assert_false (g_file_query_exists (folder, NULL));
++    g_autoptr (GPtrArray) second = wait_for_recycled (file, folder);
++    g_assert_cmpstr (find_fixture (second, file)->id, !=, first_id);
++    nautilus_file_undo_manager_undo (NULL, NULL);
++    wait_for_undo_state (NAUTILUS_FILE_UNDO_MANAGER_STATE_REDO);
++    check_fixture (file, "original");
++    check_fixture (nested, "nested");
++    g_test_message ("Ordinary Nautilus trash job published exact Undo, Redo and second Undo records");
++
++    /* Replace the path while keeping the original object safe elsewhere.
++     * Redo must preflight the entire selection, including the folder. */
++    g_assert_true (g_file_move (file, held, G_FILE_COPY_NONE, NULL, NULL, NULL, &error));
++    g_assert_no_error (error);
++    write_fixture (file, "replacement");
++    nautilus_file_undo_manager_redo (NULL, NULL);
++    wait_for_undo_state (NAUTILUS_FILE_UNDO_MANAGER_STATE_NONE);
++    check_fixture (file, "replacement");
++    check_fixture (held, "original");
++    check_fixture (nested, "nested");
++    g_test_message ("Native Redo refused an externally replaced path before touching any selection");
++
++    g_list_free (files);
++    GFile *cleanup[] = {file, held, nested, folder, root};
++    for (guint i = 0; i < G_N_ELEMENTS (cleanup); i++)
++    {
++        g_assert_true (g_file_delete (cleanup[i], NULL, &error));
++        g_assert_no_error (error);
++    }
++}
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -458,5 +550,6 @@ main (int argc, char **argv)
+     g_test_add_func ("/win32/recycle/virtual-root", test_virtual_root);
+     g_test_add_func ("/win32/recycle/restore-fixture", test_recycle_restore);
+     g_test_add_func ("/win32/recycle/operation-boundary", test_operation_boundary_capture);
++    g_test_add_func ("/win32/recycle/normal-undo-redo", test_normal_trash_undo_redo);
+     return g_test_run ();
+ }
+-- 
+2.56.1
+
