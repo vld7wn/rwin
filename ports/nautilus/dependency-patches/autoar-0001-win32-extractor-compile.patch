@@ -1,0 +1,13 @@
+--- a/gnome-autoar/autoar-extractor.c
++++ b/gnome-autoar/autoar-extractor.c
+@@ -981,9 +981,7 @@
+ {
+   GFileInfo *info;
+   mode_t filetype;
+-#if defined HAVE_LINK || defined HAVE_MKNOD || defined HAVE_MKFIFO
+-  int r;
+-#endif
++  int r; /* Also used by archive_read_data_block on Windows. */
+ 
+   {
+     GFile *parent;

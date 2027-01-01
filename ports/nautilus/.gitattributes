@@ -1,5 +1,6 @@
 # Git patches contain exact original LF context. Never convert on checkout.
 patches/*.patch -text
+dependency-patches/*.patch -text
 # Shell tools must use LF on both Windows and Linux.
 tools/*.sh text eol=lf
 tools/*.py text eol=lf

@@ -14,6 +14,7 @@ if pkg-config --atleast-version=0.4.4 gnome-autoar-0; then
   exit 0
 fi
 
+script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 work="${1:?Specify a new dependency build directory}"
 mkdir -- "$work"
 work="$(cd "$work" && pwd)"
@@ -24,6 +25,11 @@ curl --fail --location --retry 3 --output "$archive" \
   "https://download.gnome.org/sources/gnome-autoar/0.4/$archive"
 printf '%s  %s\n' '838c5306fc38bfaa2f23abe24262f4bf15771e3303fb5dcb74f5b9c7a615dabe' "$archive" | sha256sum --check
 tar -xf "$archive"
+# This patch fixes an actual UCRT64 compiler error in the original library.
+git -C gnome-autoar-0.4.5 init -q
+fix="$script_dir/../dependency-patches/autoar-0001-win32-extractor-compile.patch"
+git -C gnome-autoar-0.4.5 -c core.autocrlf=false apply --check "$fix"
+git -C gnome-autoar-0.4.5 -c core.autocrlf=false apply "$fix"
 
 # The UCRT64 prefix here is the isolated CI runner environment. Use the
 # original dynamic library with its own LGPL attribution and source.

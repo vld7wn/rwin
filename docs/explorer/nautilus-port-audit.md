@@ -256,3 +256,17 @@ upstream Meson options; Windows configure ещё не делался.
 - Проверен XML: glib-compile-schemas --strict --dry-run, без ошибок.
   12 патчей чисто применяются, 319/319 переносимых проверок прошли.
   Win32 runtime, русская локализация запущенного окна и GUI не проверены.
+
+## CI: первый фактический compile dependency на Windows (run 53125795552)
+
+- Windows UCRT64: 565/565 blob hashes, все 11 патчей, 319/319 переносимых
+  проверок и 2/2 GLib scenarios прошли, подготовка source завершена.
+- Meson Autoar 0.4.5: GLib/GIO/GObject 2.90.3 и libarchive 3.8.12 найдены.
+  Компиляция дошла до autoar-extractor.c:1145; переменная r объявлялась
+  только при наличии POSIX link/mknod/mkfifo, хотя используется и для обычных
+  данных архива. Добавлен отдельный LGPL-compatible source patch
+  dependency-patches/autoar-0001-win32-extractor-compile.patch.
+  Он применяется после SHA-256 проверки оригинального архива.
+  Повторная сборка ещё должна подтвердить исправление.
+- Не считаем безопасную распаковку на NTFS завершённой до проверки путей,
+  reparse points, ADS и устройств; текущая сборка только development.
