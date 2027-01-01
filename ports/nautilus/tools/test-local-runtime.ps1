@@ -11,12 +11,31 @@ if (Test-Path -LiteralPath (Join-Path $root 'runtime')) { throw 'The preview mus
 if ($LASTEXITCODE -ne 0) { throw "Local setup exited with $LASTEXITCODE" }
 $runtime = Join-Path $root 'runtime\ucrt64'
 if (-not (Test-Path -LiteralPath (Join-Path $runtime '.rustexplorer-runtime-ready'))) { throw 'Local runtime completion marker absent.' }
-# The default launch path must select the locally downloaded runtime, not the runner's installed one.
-$version = & (Join-Path $root 'Start-RustExplorer.cmd') '--version' 2>&1
-$code = $LASTEXITCODE
-$version | Write-Host
-if ($code -ne 0 -or ($version -join "`n") -notmatch '51\.2') { throw "Local launcher exited with $code" }
+# Capture both streams as text instead of treating harmless native stderr as
+# a terminating Windows PowerShell error record. Preserve the actual exit code.
+function Test-LauncherVersion([string]$Label) {
+    $launcher = Join-Path $root 'Start-RustExplorer.cmd'
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $env:ComSpec
+    $start.Arguments = '/d /s /c ""' + $launcher + '" --version"'
+    $start.WorkingDirectory = $root
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(30000)) { $process.Kill(); throw "$Label launcher timed out" }
+        $out = $stdout.GetAwaiter().GetResult()
+        $err = $stderr.GetAwaiter().GetResult()
+        Write-Host "$Label exit code: $($process.ExitCode)"
+        Write-Host "stdout: $out"
+        Write-Host "stderr: $err"
+        if ($process.ExitCode -ne 0 -or ($out + $err) -notmatch '51\.2') { throw "$Label launcher version verification failed" }
+    } finally { $process.Dispose() }
+}
+Test-LauncherVersion 'Default local runtime'
 $env:RUSTEXPLORER_UCRT64 = $runtime
-$version = & (Join-Path $root 'Start-RustExplorer.cmd') '--version' 2>&1
-if ($LASTEXITCODE -ne 0 -or ($version -join "`n") -notmatch '51\.2') { throw 'Explicit local path did not launch' }
+Test-LauncherVersion 'Explicit local runtime'
 Write-Host 'Local runtime setup and default launcher verified from a directory containing spaces.'

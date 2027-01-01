@@ -1,0 +1,66 @@
+name: RustExplorer - clean Windows runtime acceptance 53210782573
+on:
+  push:
+    branches: [feature/rustexplorer-nautilus-51.2]
+    paths: ['docs/explorer/runtime-clean-53210782573.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  clean-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustexplorer-ucrt64-linked-development
+          path: _runtime-clean-preview
+          repository: vld7wn/rwin
+          run-id: 53210782573
+          github-token: ${{ github.token }}
+      - name: Verify the exact packaged application and update test source
+        shell: pwsh
+        run: |
+          @'
+          import hashlib,pathlib,shutil
+          p=pathlib.Path('_runtime-clean-preview')
+          for line in (p/'SHA256SUMS.txt').read_text(encoding='utf-8-sig').splitlines():
+              h,n=line.split('  ',1)
+              assert hashlib.sha256((p/n).read_bytes()).hexdigest()==h,n
+          assert (p/'runtime-downloads.txt').is_file() and not (p/'runtime').exists()
+          shutil.copyfile('ports/nautilus/tools/test-local-runtime.ps1',p/'source/nautilus-port/tools/test-local-runtime.ps1')
+          files=sorted(x for x in p.rglob('*') if x.is_file() and x.name!='SHA256SUMS.txt')
+          (p/'SHA256SUMS.txt').write_text(''.join(f'{hashlib.sha256(x.read_bytes()).hexdigest()}  {x.relative_to(p).as_posix()}\n' for x in files),encoding='utf-8')
+          print('Verified exact preview and updated its test-harness source only')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Preview verification failed' }
+      - name: Prepare official runtime and verify launcher on clean Windows
+        shell: powershell
+        run: |
+          Copy-Item -Recurse -LiteralPath '_runtime-clean-preview' -Destination '_clean Windows smoke'
+          $preview = (Resolve-Path -LiteralPath '_clean Windows smoke').Path
+          & 'ports/nautilus/tools/test-local-runtime.ps1' -Preview $preview
+          if ($LASTEXITCODE -ne 0) { throw 'Local runtime test failed' }
+      - name: Open real GTK window using only local runtime
+        shell: powershell
+        run: |
+          $preview = (Resolve-Path -LiteralPath '_clean Windows smoke').Path
+          & 'ports/nautilus/tools/smoke-window.ps1' -Preview $preview -Logs (Join-Path $PWD '_runtime-clean-logs') -Runtime (Join-Path $preview 'runtime\ucrt64') -Language ru
+      - name: Preserve verified local-runtime development snapshot
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustexplorer-user-local-runtime-verified
+          path: _runtime-clean-preview/
+          include-hidden-files: true
+      - name: Preserve clean Windows diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustexplorer-runtime-clean-diagnostics
+          path: _runtime-clean-logs/
+          if-no-files-found: warn
