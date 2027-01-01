@@ -1,0 +1,230 @@
+diff --git a/src/meson.build b/src/meson.build
+index 2ff8555..21e019d 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -200,6 +200,7 @@ libnautilus_sources = [
+   'nautilus-previewer.h',
+   'nautilus-platform.c',
+   'nautilus-platform.h',
++  'nautilus-win32-drive-model.h',
+   'nautilus-program-choosing.c',
+   'nautilus-program-choosing.h',
+   'nautilus-progress-indicator.c',
+diff --git a/src/nautilus-sidebar.c b/src/nautilus-sidebar.c
+index b817155..4fc52d2 100644
+--- a/src/nautilus-sidebar.c
++++ b/src/nautilus-sidebar.c
+@@ -32,6 +32,9 @@
+ #include "nautilus-file-operations.h"
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-platform.h"
++#ifdef G_OS_WIN32
++#include "nautilus-win32-drive-model.h"
++#endif
+ #include "nautilus-global-preferences.h"
+ #include "nautilus-properties.h"
+ #include "nautilus-scheme.h"
+@@ -119,6 +122,10 @@ struct _NautilusSidebar
+ #endif
+ 
+     GVolumeMonitor *volume_monitor;
++#ifdef G_OS_WIN32
++    guint32 win32_drive_mask;
++    guint win32_drive_refresh_id;
++#endif
+     GtkSettings *gtk_settings;
+     GFile *current_location;
+ 
+@@ -641,6 +648,69 @@ on_account_updated (GObject    *object,
+ 
+ #endif
+ 
++#ifdef G_OS_WIN32
++static void
++add_win32_missing_drives (NautilusSidebar *sidebar)
++{
++    /* The native mask is cheap to obtain and does not mount/open the drive.
++     * Preserve GIO rows when present, including their capabilities and label. */
++    guint32 queried = nautilus_platform_get_logical_drive_mask ();
++    if (queried != 0)
++    {
++        sidebar->win32_drive_mask = queried;
++    }
++
++    guint32 represented = 0;
++    for (GtkWidget *row = gtk_widget_get_first_child (sidebar->list_box);
++         row != NULL;
++         row = gtk_widget_get_next_sibling (row))
++    {
++        if (!NAUTILUS_IS_SIDEBAR_ROW (row))
++        {
++            continue;
++        }
++
++        NautilusSidebarSectionType section;
++        g_autofree char *uri = NULL;
++        g_object_get (row, "section-type", &section, "uri", &uri, NULL);
++        if (section != NAUTILUS_SIDEBAR_SECTION_MOUNTS || uri == NULL)
++        {
++            continue;
++        }
++
++        g_autoptr (GFile) location = g_file_new_for_uri (uri);
++        represented |= nautilus_win32_drive_root_mask (g_file_peek_path (location));
++    }
++
++    guint32 missing = nautilus_win32_missing_drives (sidebar->win32_drive_mask, represented);
++    for (unsigned int index = 0; index < NAUTILUS_WIN32_DRIVE_COUNT; ++index)
++    {
++        if ((missing & (UINT32_C (1) << index)) == 0)
++        {
++            continue;
++        }
++
++        char root_path[4];
++        if (!nautilus_win32_drive_root (index, root_path))
++        {
++            continue;
++        }
++
++        char label[3] = { root_path[0], ':', '\0' };
++        g_autoptr (GFile) root = g_file_new_for_path (root_path);
++        g_autofree char *uri = g_file_get_uri (root);
++        g_autoptr (GIcon) icon = g_themed_icon_new_with_default_fallbacks ("drive-harddisk-symbolic");
++
++        /* No GDrive/GVolume/GMount object: show a navigable place, never
++         * invent an eject/unmount capability or probe unavailable media. */
++        add_place (sidebar, NAUTILUS_SIDEBAR_ROW_BUILT_IN,
++                   NAUTILUS_SIDEBAR_SECTION_MOUNTS,
++                   label, icon, NULL, uri,
++                   NULL, NULL, NULL, NULL, 0, root_path);
++    }
++}
++#endif
++
+ static void
+ update_places (NautilusSidebar *sidebar)
+ {
+@@ -1103,6 +1173,10 @@ update_places (NautilusSidebar *sidebar)
+     g_list_free_full (network_volumes, g_object_unref);
+     g_list_free_full (network_mounts, g_object_unref);
+ 
++#ifdef G_OS_WIN32
++    add_win32_missing_drives (sidebar);
++#endif
++
+     /* We want this hidden by default, but need to do it after the show_all call */
+     nautilus_sidebar_row_hide (NAUTILUS_SIDEBAR_ROW (sidebar->new_bookmark_row), TRUE);
+ 
+@@ -1118,6 +1192,22 @@ update_places (NautilusSidebar *sidebar)
+     }
+ }
+ 
++#ifdef G_OS_WIN32
++static gboolean
++refresh_win32_drives (gpointer user_data)
++{
++    NautilusSidebar *sidebar = user_data;
++    guint32 queried = nautilus_platform_get_logical_drive_mask ();
++
++    if (queried != 0 && queried != sidebar->win32_drive_mask)
++    {
++        sidebar->win32_drive_mask = queried;
++        update_places (sidebar);
++    }
++    return G_SOURCE_CONTINUE;
++}
++#endif
++
+ void
+ nautilus_sidebar_set_show_trash (NautilusSidebar *sidebar,
+                                  gboolean         show_trash)
+@@ -3642,6 +3732,11 @@ nautilus_sidebar_init (NautilusSidebar *sidebar)
+ 
+     /* populate the sidebar */
+     update_places (sidebar);
++#ifdef G_OS_WIN32
++    /* GIO signals are preferred; a coalesced three-second mask check covers
++     * a drive-letter change the backend did not report. */
++    sidebar->win32_drive_refresh_id = g_timeout_add_seconds (3, refresh_win32_drives, sidebar);
++#endif
+ 
+     sidebar->row_actions = G_ACTION_GROUP (g_simple_action_group_new ());
+     g_action_map_add_action_entries (G_ACTION_MAP (sidebar->row_actions),
+@@ -3756,6 +3851,10 @@ nautilus_sidebar_dispose (GObject *object)
+         sidebar->trash_row = NULL;
+     }
+ 
++#ifdef G_OS_WIN32
++    g_clear_handle_id (&sidebar->win32_drive_refresh_id, g_source_remove);
++#endif
++
+     if (sidebar->volume_monitor != NULL)
+     {
+         g_signal_handlers_disconnect_by_func (sidebar->volume_monitor,
+diff --git a/src/nautilus-win32-drive-model.h b/src/nautilus-win32-drive-model.h
+new file mode 100644
+index 0000000..778cf7b
+--- /dev/null
++++ b/src/nautilus-win32-drive-model.h
+@@ -0,0 +1,60 @@
++/*
++ * Pure logical-drive enumeration helpers for the RustExplorer Nautilus port.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#pragma once
++
++#include <stdint.h>
++#include <stddef.h>
++#include <string.h>
++
++#define NAUTILUS_WIN32_DRIVE_MASK UINT32_C (0x03ffffff)
++#define NAUTILUS_WIN32_DRIVE_COUNT 26u
++
++/* An exact local drive root, not a drive-relative path or a directory inside
++ * a drive. Accept both slash styles and the extended Win32 drive-root form. */
++static inline uint32_t
++nautilus_win32_drive_root_mask (const char *path)
++{
++    if (path == NULL)
++        return 0;
++
++    size_t len = strlen (path);
++    if (len == 7 && memcmp (path, "\\\\?\\", 4) == 0)
++    {
++        path += 4;
++        len -= 4;
++    }
++
++    if (len != 3 || path[1] != ':' || (path[2] != '\\' && path[2] != '/'))
++        return 0;
++
++    unsigned char letter = (unsigned char) path[0];
++    if (letter >= 'a' && letter <= 'z')
++        letter = (unsigned char) (letter - 'a' + 'A');
++    if (letter < 'A' || letter > 'Z')
++        return 0;
++
++    return UINT32_C (1) << (letter - 'A');
++}
++
++/* GIO owns existing mount rows. Show fallback rows only for missing letters. */
++static inline uint32_t
++nautilus_win32_missing_drives (uint32_t assigned, uint32_t represented)
++{
++    return assigned & ~represented & NAUTILUS_WIN32_DRIVE_MASK;
++}
++
++/* Write a NUL-terminated drive root, e.g. C:\\, or reject an invalid index. */
++static inline int
++nautilus_win32_drive_root (unsigned int index, char root[4])
++{
++    if (root == NULL || index >= NAUTILUS_WIN32_DRIVE_COUNT)
++        return 0;
++
++    root[0] = (char) ('A' + index);
++    root[1] = ':';
++    root[2] = '\\';
++    root[3] = '\0';
++    return 1;
++}

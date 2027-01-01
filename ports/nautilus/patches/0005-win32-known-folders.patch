@@ -1,0 +1,370 @@
+diff --git a/meson.build b/meson.build
+index 7d4321c..fb9fa17 100644
+--- a/meson.build
++++ b/meson.build
+@@ -103,6 +103,15 @@ glib_ver = '>= 2.89.0'
+ 
+ libm = cc.find_library('m')
+ 
++win32_shell_deps = []
++if host_machine.system() == 'windows'
++  win32_shell_deps = [
++    cc.find_library('shell32'),
++    cc.find_library('ole32'),
++    cc.find_library('uuid'),
++  ]
++endif
++
+ subproject('libgxdp',
+   default_options: [
+     'tests=false',
+diff --git a/src/meson.build b/src/meson.build
+index 494092e..2ff8555 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -198,6 +198,8 @@ libnautilus_sources = [
+   'nautilus-preferences-dialog.h',
+   'nautilus-previewer.c',
+   'nautilus-previewer.h',
++  'nautilus-platform.c',
++  'nautilus-platform.h',
+   'nautilus-program-choosing.c',
+   'nautilus-program-choosing.h',
+   'nautilus-progress-indicator.c',
+@@ -308,7 +310,7 @@ nautilus_deps = [
+   nautilus_extension,
+   selinux,
+   tinysparql,
+-]
++] + win32_shell_deps
+ 
+ libnautilus = static_library(
+   'nautilus',
+diff --git a/src/nautilus-bookmark.c b/src/nautilus-bookmark.c
+index 4ff78c2..b366a3e 100644
+--- a/src/nautilus-bookmark.c
++++ b/src/nautilus-bookmark.c
+@@ -32,6 +32,7 @@
+ 
+ #include "nautilus-file.h"
+ #include "nautilus-file-utilities.h"
++#include "nautilus-platform.h"
+ #include "nautilus-icon-names.h"
+ 
+ enum
+@@ -159,7 +160,7 @@ nautilus_bookmark_get_xdg_type (NautilusBookmark *bookmark,
+ {
+     for (GUserDirectory dir = 0; dir < G_USER_N_DIRECTORIES; dir++)
+     {
+-        const gchar *path = g_get_user_special_dir (dir);
++        const gchar *path = nautilus_platform_get_user_special_dir (dir);
+ 
+         if (path == NULL)
+         {
+diff --git a/src/nautilus-file-utilities.c b/src/nautilus-file-utilities.c
+index 2e3ed35..6ff650c 100644
+--- a/src/nautilus-file-utilities.c
++++ b/src/nautilus-file-utilities.c
+@@ -21,6 +21,7 @@
+ 
+ #include <config.h>
+ #include "nautilus-file-utilities.h"
++#include "nautilus-platform.h"
+ 
+ #include "nautilus-application.h"
+ #include "nautilus-file.h"
+@@ -156,7 +157,7 @@ nautilus_get_home_directory_uri (void)
+ gboolean
+ nautilus_should_use_templates_directory (void)
+ {
+-    const char *templates_dir = g_get_user_special_dir (G_USER_DIRECTORY_TEMPLATES);
++    const char *templates_dir = nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_TEMPLATES);
+ 
+     if (templates_dir == NULL || *templates_dir == '\0')
+     {
+@@ -172,7 +173,7 @@ nautilus_should_use_templates_directory (void)
+ char *
+ nautilus_get_templates_directory (void)
+ {
+-    return g_strdup (g_get_user_special_dir (G_USER_DIRECTORY_TEMPLATES));
++    return g_strdup (nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_TEMPLATES));
+ }
+ 
+ char *
+@@ -181,7 +182,7 @@ nautilus_get_templates_directory_uri (void)
+     char *directory, *uri;
+ 
+     directory = nautilus_get_templates_directory ();
+-    uri = g_filename_to_uri (directory, NULL, NULL);
++    uri = directory != NULL ? g_filename_to_uri (directory, NULL, NULL) : NULL;
+     g_free (directory);
+     return uri;
+ }
+diff --git a/src/nautilus-file.c b/src/nautilus-file.c
+index d777d38..171109e 100644
+--- a/src/nautilus-file.c
++++ b/src/nautilus-file.c
+@@ -52,6 +52,7 @@
+ #include "nautilus-file-undo-manager.h"
+ #include "nautilus-file-undo-operations.h"
+ #include "nautilus-file-utilities.h"
++#include "nautilus-platform.h"
+ #include "nautilus-filename-utilities.h"
+ #include "nautilus-global-preferences.h"
+ #include "nautilus-icon-info.h"
+@@ -7209,7 +7210,8 @@ nautilus_file_is_public_share_folder (NautilusFile *file)
+     {
+         return TRUE;
+     }
+-    if (g_strcmp0 (g_get_home_dir (), g_get_user_special_dir (G_USER_DIRECTORY_PUBLIC_SHARE)) != 0)
++#ifndef G_OS_WIN32
++    if (g_strcmp0 (g_get_home_dir (), nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_PUBLIC_SHARE)) != 0)
+     {
+         /* In order to match the behavior of gnome-user-share the ~/Public folder
+          * is considered to be the public sharing folder when XDG_PUBLICSHARE_DIR
+@@ -7219,6 +7221,7 @@ nautilus_file_is_public_share_folder (NautilusFile *file)
+ 
+         return g_file_equal (public_folder, location);
+     }
++#endif
+     return FALSE;
+ }
+ 
+@@ -7244,7 +7247,7 @@ nautilus_file_is_user_special_directory (NautilusFile   *file,
+         return FALSE;
+     }
+ 
+-    special_dir = g_get_user_special_dir (special_directory);
++    special_dir = nautilus_platform_get_user_special_dir (special_directory);
+     is_special_dir = FALSE;
+ 
+     if (special_dir)
+diff --git a/src/nautilus-localsearch-utilities.c b/src/nautilus-localsearch-utilities.c
+index d22b5d9..166572d 100644
+--- a/src/nautilus-localsearch-utilities.c
++++ b/src/nautilus-localsearch-utilities.c
+@@ -23,6 +23,7 @@
+ #include "nautilus-application.h"
+ #include "nautilus-global-preferences.h"
+ #include "nautilus-localsearch-utilities.h"
++#include "nautilus-platform.h"
+ 
+ #include <tinysparql.h>
+ 
+@@ -169,37 +170,54 @@ location_from_tracker_dir (const gchar *value)
+     special_dir = NULL;
+     if (g_strcmp0 (value, "&DESKTOP") == 0)
+     {
+-        special_dir = g_get_user_special_dir (G_USER_DIRECTORY_DESKTOP);
++        special_dir = nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_DESKTOP);
+     }
+     else if (g_strcmp0 (value, "&DOCUMENTS") == 0)
+     {
+-        special_dir = g_get_user_special_dir (G_USER_DIRECTORY_DOCUMENTS);
++        special_dir = nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_DOCUMENTS);
+     }
+     else if (g_strcmp0 (value, "&DOWNLOAD") == 0)
+     {
+-        special_dir = g_get_user_special_dir (G_USER_DIRECTORY_DOWNLOAD);
++        special_dir = nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_DOWNLOAD);
+     }
+     else if (g_strcmp0 (value, "&MUSIC") == 0)
+     {
+-        special_dir = g_get_user_special_dir (G_USER_DIRECTORY_MUSIC);
++        special_dir = nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_MUSIC);
+     }
+     else if (g_strcmp0 (value, "&PICTURES") == 0)
+     {
+-        special_dir = g_get_user_special_dir (G_USER_DIRECTORY_PICTURES);
++        special_dir = nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_PICTURES);
+     }
+     else if (g_strcmp0 (value, "&PUBLIC_SHARE") == 0)
+     {
+-        special_dir = g_get_user_special_dir (G_USER_DIRECTORY_PUBLIC_SHARE);
++        special_dir = nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_PUBLIC_SHARE);
+     }
+     else if (g_strcmp0 (value, "&TEMPLATES") == 0)
+     {
+-        special_dir = g_get_user_special_dir (G_USER_DIRECTORY_TEMPLATES);
++        special_dir = nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_TEMPLATES);
+     }
+     else if (g_strcmp0 (value, "&VIDEOS") == 0)
+     {
+-        special_dir = g_get_user_special_dir (G_USER_DIRECTORY_VIDEOS);
++        special_dir = nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_VIDEOS);
+     }
+ 
++#ifdef G_OS_WIN32
++    /* A missing configured known folder must not become a bogus relative
++     * path named "&DOCUMENTS" or similar. */
++    if (special_dir == NULL &&
++        (g_str_equal (value, "&DESKTOP") ||
++         g_str_equal (value, "&DOCUMENTS") ||
++         g_str_equal (value, "&DOWNLOAD") ||
++         g_str_equal (value, "&MUSIC") ||
++         g_str_equal (value, "&PICTURES") ||
++         g_str_equal (value, "&PUBLIC_SHARE") ||
++         g_str_equal (value, "&TEMPLATES") ||
++         g_str_equal (value, "&VIDEOS")))
++    {
++        return NULL;
++    }
++#endif
++
+     if (special_dir != NULL)
+     {
+         location = g_file_new_for_commandline_arg (special_dir);
+diff --git a/src/nautilus-platform.c b/src/nautilus-platform.c
+new file mode 100644
+index 0000000..a513cf9
+--- /dev/null
++++ b/src/nautilus-platform.c
+@@ -0,0 +1,98 @@
++/*
++ * Platform directory and drive discovery for the RustExplorer Nautilus port.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#include "nautilus-platform.h"
++
++#ifdef G_OS_WIN32
++#include <windows.h>
++#include <shlobj.h>
++#include <knownfolders.h>
++#include <objbase.h>
++
++static const KNOWNFOLDERID *
++known_folder_id (GUserDirectory directory)
++{
++    switch (directory)
++    {
++        case G_USER_DIRECTORY_DESKTOP:
++            return &FOLDERID_Desktop;
++        case G_USER_DIRECTORY_DOCUMENTS:
++            return &FOLDERID_Documents;
++        case G_USER_DIRECTORY_DOWNLOAD:
++            return &FOLDERID_Downloads;
++        case G_USER_DIRECTORY_MUSIC:
++            return &FOLDERID_Music;
++        case G_USER_DIRECTORY_PICTURES:
++            return &FOLDERID_Pictures;
++        case G_USER_DIRECTORY_PUBLIC_SHARE:
++            return &FOLDERID_Public;
++        case G_USER_DIRECTORY_TEMPLATES:
++            return &FOLDERID_Templates;
++        case G_USER_DIRECTORY_VIDEOS:
++            return &FOLDERID_Videos;
++        default:
++            return NULL;
++    }
++}
++
++static char *
++read_known_folder (const KNOWNFOLDERID *id)
++{
++    PWSTR wide_path = NULL;
++    char *utf8 = NULL;
++
++    /* Retrieve the current user path, including redirected folders. Do not
++     * request KF_FLAG_CREATE or force access to redirected network storage. */
++    HRESULT result = SHGetKnownFolderPath (id, KF_FLAG_DONT_VERIFY, NULL, &wide_path);
++    if (SUCCEEDED (result) && wide_path != NULL && wide_path[0] != L'\0')
++    {
++        utf8 = g_utf16_to_utf8 ((const gunichar2 *) wide_path, -1, NULL, NULL, NULL);
++    }
++    CoTaskMemFree (wide_path);
++    return utf8;
++}
++
++const char *
++nautilus_platform_get_user_special_dir (GUserDirectory directory)
++{
++    static gsize initialized = 0;
++    static char *paths[G_USER_N_DIRECTORIES];
++
++    g_return_val_if_fail ((guint) directory < G_USER_N_DIRECTORIES, NULL);
++
++    if (g_once_init_enter (&initialized))
++    {
++        for (GUserDirectory item = 0; item < G_USER_N_DIRECTORIES; ++item)
++        {
++            const KNOWNFOLDERID *id = known_folder_id (item);
++            if (id != NULL)
++            {
++                paths[item] = read_known_folder (id);
++            }
++            else
++            {
++                /* No direct Windows known-folder mapping (e.g. Projects).
++                 * Let GLib supply its configured special directory, if any. */
++                paths[item] = g_strdup (g_get_user_special_dir (item));
++            }
++        }
++        g_once_init_leave (&initialized, 1);
++    }
++    return paths[directory];
++}
++
++guint32
++nautilus_platform_get_logical_drive_mask (void)
++{
++    return (guint32) GetLogicalDrives () & 0x03ffffffu;
++}
++
++#else
++
++const char *
++nautilus_platform_get_user_special_dir (GUserDirectory directory)
++{
++    return g_get_user_special_dir (directory);
++}
++#endif
+diff --git a/src/nautilus-platform.h b/src/nautilus-platform.h
+new file mode 100644
+index 0000000..f5e7bfd
+--- /dev/null
++++ b/src/nautilus-platform.h
+@@ -0,0 +1,17 @@
++/*
++ * Platform directory and drive discovery for the RustExplorer Nautilus port.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#pragma once
++
++#include <glib.h>
++
++/* Borrowed UTF-8 path, or NULL. Native Windows known folders are snapshotted
++ * once per process; no directories are created and no fallback paths guessed. */
++const char *nautilus_platform_get_user_special_dir (GUserDirectory directory);
++
++#ifdef G_OS_WIN32
++/* Mask of assigned logical drive letters (bits A..Z). Zero means the native
++ * query failed; callers should keep their last valid discovery state. */
++guint32 nautilus_platform_get_logical_drive_mask (void);
++#endif
+diff --git a/src/nautilus-sidebar.c b/src/nautilus-sidebar.c
+index 2938fe2..b817155 100644
+--- a/src/nautilus-sidebar.c
++++ b/src/nautilus-sidebar.c
+@@ -31,6 +31,7 @@
+ #include "nautilus-file.h"
+ #include "nautilus-file-operations.h"
+ #include "nautilus-file-utilities.h"
++#include "nautilus-platform.h"
+ #include "nautilus-global-preferences.h"
+ #include "nautilus-properties.h"
+ #include "nautilus-scheme.h"
+@@ -518,12 +519,12 @@ get_desktop_directory_uri (void)
+ {
+     const char *name;
+ 
+-    name = g_get_user_special_dir (G_USER_DIRECTORY_DESKTOP);
++    name = nautilus_platform_get_user_special_dir (G_USER_DIRECTORY_DESKTOP);
+ 
+     /* "To disable a directory, point it to the homedir."
+      * See http://freedesktop.org/wiki/Software/xdg-user-dirs
+      */
+-    if (path_is_home_dir (name))
++    if (name == NULL || path_is_home_dir (name))
+     {
+         return NULL;
+     }

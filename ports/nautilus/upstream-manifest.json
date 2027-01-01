@@ -1,0 +1,3399 @@
+{
+  "release": "51.2",
+  "repository": "https://github.com/GNOME/nautilus",
+  "commit": "e77b8eed669fa68aad6dc50d86e2f971fe591b67",
+  "tag": "369468282f686700544d804c2b1f50364652de1f",
+  "files": [
+    {
+      "path": ".editorconfig",
+      "sha": "348a0fa1e26fdc071367d7c58e4f80871564aaf8",
+      "mode": "100644",
+      "size": 575
+    },
+    {
+      "path": ".git-blame-ignore-revs",
+      "sha": "02b0bcc1790127acfb24976ca263dca5556ca63f",
+      "mode": "100644",
+      "size": 361
+    },
+    {
+      "path": ".gitattributes",
+      "sha": "f28e294581854561d09e83c6dc818d6c9ea7e971",
+      "mode": "100644",
+      "size": 638
+    },
+    {
+      "path": ".gitignore",
+      "sha": "9123acb298c5b394a6fb036b3537e3bf601f06f0",
+      "mode": "100644",
+      "size": 226
+    },
+    {
+      "path": ".gitlab-ci.yml",
+      "sha": "19ab63c957070a6a9c1a03326e231fa3cc8d5157",
+      "mode": "100644",
+      "size": 9297
+    },
+    {
+      "path": ".gitlab/image-script.sh",
+      "sha": "c1343cd4680b18982afa2b3d21b4bf8cfa903c1f",
+      "mode": "100755",
+      "size": 1807
+    },
+    {
+      "path": ".gitlab/issue_templates/Bug.md",
+      "sha": "1970690c7900f24248adb66c1333d0bfbf26c88b",
+      "mode": "100644",
+      "size": 1043
+    },
+    {
+      "path": ".gitlab/issue_templates/Default.md",
+      "sha": "7387465c50cb41d56a7f4e6b670985be37749568",
+      "mode": "100644",
+      "size": 600
+    },
+    {
+      "path": ".gitlab/issue_templates/Feature.md",
+      "sha": "9542079ee09186d5c05da672f64831e35ad58062",
+      "mode": "100644",
+      "size": 577
+    },
+    {
+      "path": ".gitlab/issue_templates/Shortcoming.md",
+      "sha": "592ec85d2956aab7d72ebbaa41846c4797e13072",
+      "mode": "100644",
+      "size": 1189
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "sha": "274e4d1781ca5a67994d4cafba1d6918f2f40d08",
+      "mode": "100644",
+      "size": 3179
+    },
+    {
+      "path": "LICENSE",
+      "sha": "94a9ed024d3859793618152ea559a168bbcbb5e2",
+      "mode": "100644",
+      "size": 35147
+    },
+    {
+      "path": "NEWS",
+      "sha": "88baf79a8aadffa4249d59eb35b442b4a7c6e5fa",
+      "mode": "100644",
+      "size": 179180
+    },
+    {
+      "path": "README.md",
+      "sha": "fe0b680f59364a86aaac0ff13e73a26f53e3c304",
+      "mode": "100644",
+      "size": 2839
+    },
+    {
+      "path": "build-aux/check-potfiles.sh",
+      "sha": "f308edda2cefd95445f6d0009b78ea70e95e9aa6",
+      "mode": "100755",
+      "size": 884
+    },
+    {
+      "path": "build-aux/create-release.sh",
+      "sha": "7c61c6b1dfa4088251a40e8c5cf656afd2812e8c",
+      "mode": "100755",
+      "size": 3775
+    },
+    {
+      "path": "build-aux/flatpak/org.gnome.Nautilus.json",
+      "sha": "b8fa62c02f4fdb2fede6e3a13ba994446805d3b2",
+      "mode": "100644",
+      "size": 6523
+    },
+    {
+      "path": "build-aux/gobject-linter.toml",
+      "sha": "4a8cd54949fed66be8e236ee9b63007cd321dfb7",
+      "mode": "100644",
+      "size": 667
+    },
+    {
+      "path": "build-aux/leak-suppress.txt",
+      "sha": "9e2a525aa13b2ca29eb272df8aab8c6d46d96c62",
+      "mode": "100644",
+      "size": 492
+    },
+    {
+      "path": "build-aux/lineup-parameters",
+      "sha": "aae22de0eed01f87028406b5315628a5f7b2afce",
+      "mode": "100755",
+      "size": 6896
+    },
+    {
+      "path": "build-aux/run-uncrustify.sh",
+      "sha": "5b89d5fd094ca12b35ce21d5797e8d06bcdca8bf",
+      "mode": "100755",
+      "size": 991
+    },
+    {
+      "path": "build-aux/thread-suppress.txt",
+      "sha": "5acff19448caf4f16890743ec7bca6d011f72f42",
+      "mode": "100644",
+      "size": 593
+    },
+    {
+      "path": "build-aux/uncrustify.cfg",
+      "sha": "a4777c8f4a5398af09c9efd68f7e4b1bf3600737",
+      "mode": "100644",
+      "size": 6361
+    },
+    {
+      "path": "data/dbus-interfaces2.xml",
+      "sha": "8216be0064fdd8f336c4de4cca3f104b606f3a03",
+      "mode": "100644",
+      "size": 3250
+    },
+    {
+      "path": "data/freedesktop-dbus-interfaces.xml",
+      "sha": "d648205cff4bddac2b412e8754a8ba6a7784bea7",
+      "mode": "100644",
+      "size": 1866
+    },
+    {
+      "path": "data/icons/hicolor/scalable/apps/org.gnome.Nautilus.svg",
+      "sha": "dea3e0f99d166cb8272b28ba0cf5acd808954166",
+      "mode": "100644",
+      "size": 9431
+    },
+    {
+      "path": "data/icons/hicolor/scalable/apps/org.gnome.NautilusDevel.svg",
+      "sha": "d64ac0fbb60f73d14725d89156d3d89926811098",
+      "mode": "100644",
+      "size": 11219
+    },
+    {
+      "path": "data/icons/hicolor/symbolic/apps/org.gnome.Nautilus-symbolic.svg",
+      "sha": "2281d98f47e4e435cfcaa2d2e5685bb521b77140",
+      "mode": "100644",
+      "size": 4072
+    },
+    {
+      "path": "data/meson.build",
+      "sha": "d51e368a59a8e53e8e96a4ff74f452a70217831d",
+      "mode": "100644",
+      "size": 3752
+    },
+    {
+      "path": "data/nautilus-autorun-software.desktop.in",
+      "sha": "a42c94e90d4726a09588690f3042d0d533b44232",
+      "mode": "100644",
+      "size": 320
+    },
+    {
+      "path": "data/ontology/meson.build",
+      "sha": "cb80e86a111e42b6c34b0542ca4086918cfa9ca7",
+      "mode": "100644",
+      "size": 164
+    },
+    {
+      "path": "data/ontology/nautilus.description",
+      "sha": "42f4102c3e4dfadee25b0131ef51736f6c26892f",
+      "mode": "100644",
+      "size": 373
+    },
+    {
+      "path": "data/ontology/nautilus.ontology",
+      "sha": "a3706bc27d233725194332b51d0848b7e29817f1",
+      "mode": "100644",
+      "size": 818
+    },
+    {
+      "path": "data/org.freedesktop.FileManager1.service.in",
+      "sha": "6a0bbe09e5258d7d977a4e21a2fd5d0f674fbea8",
+      "mode": "100644",
+      "size": 96
+    },
+    {
+      "path": "data/org.freedesktop.impl.portal.FileChooser.xml",
+      "sha": "6668c104723992530afa291c052a1f43a348fdf3",
+      "mode": "100644",
+      "size": 10001
+    },
+    {
+      "path": "data/org.freedesktop.impl.portal.Request.xml",
+      "sha": "4402c40a0b674c0f8c50ca2cdc491c8def0d0503",
+      "mode": "100644",
+      "size": 1713
+    },
+    {
+      "path": "data/org.gnome.Nautilus.Source.svg",
+      "sha": "eb8ea2aba7a5ff21c5e739f2db5f54253032572a",
+      "mode": "100644",
+      "size": 71506
+    },
+    {
+      "path": "data/org.gnome.Nautilus.desktop.in.in",
+      "sha": "9cee1454358b1791e864f4018d957ada8004d9b2",
+      "mode": "100644",
+      "size": 1284
+    },
+    {
+      "path": "data/org.gnome.Nautilus.metainfo.xml.in.in",
+      "sha": "085fe03742e42e4217d9ffa703f40606ea332d7e",
+      "mode": "100644",
+      "size": 5208
+    },
+    {
+      "path": "data/org.gnome.Nautilus.search-provider.ini.in",
+      "sha": "0ef7f7910937f2e7cec5a6d87485e97c695ccc4e",
+      "mode": "100644",
+      "size": 131
+    },
+    {
+      "path": "data/org.gnome.Nautilus.service.in",
+      "sha": "55505ef737adf3ccad574bf2489c4ed0baae59f0",
+      "mode": "100644",
+      "size": 75
+    },
+    {
+      "path": "data/org.gnome.nautilus.gschema.xml",
+      "sha": "3c14aa4d582a9431cc62eab283575e349ae46d31",
+      "mode": "100644",
+      "size": 13978
+    },
+    {
+      "path": "data/shell-search-provider-dbus-interfaces.xml",
+      "sha": "f6840e2cf78f3942d8cad24f16d07820359e0a28",
+      "mode": "100644",
+      "size": 1859
+    },
+    {
+      "path": "docs/Overview.md",
+      "sha": "9194aa4ec69fcb172c979e981083c2fd6f7e0948",
+      "mode": "100644",
+      "size": 1151
+    },
+    {
+      "path": "docs/meson.build",
+      "sha": "a54574f3cc96bf18c78e6cfe9185ee6aaf161849",
+      "mode": "100644",
+      "size": 90
+    },
+    {
+      "path": "docs/nautilus-autorun-software.1",
+      "sha": "9ecbd4adb2d7fbcb03d37a0ca120ce1914a8f9ad",
+      "mode": "100644",
+      "size": 593
+    },
+    {
+      "path": "docs/nautilus.1",
+      "sha": "95348a5362902a8e41f1732403edb9d8870decce",
+      "mode": "100644",
+      "size": 1719
+    },
+    {
+      "path": "docs/reference/logo.svg",
+      "sha": "dea3e0f99d166cb8272b28ba0cf5acd808954166",
+      "mode": "100644",
+      "size": 9431
+    },
+    {
+      "path": "docs/reference/meson.build",
+      "sha": "b617ba9146265d867477edcce3353e03102d1b43",
+      "mode": "100644",
+      "size": 704
+    },
+    {
+      "path": "docs/reference/nautilus.toml.in",
+      "sha": "d93d7347a70781dacf6b953a30cb8115489572ea",
+      "mode": "100644",
+      "size": 1232
+    },
+    {
+      "path": "docs/reference/urlmap.js",
+      "sha": "84b05c3e6aa24f9b76344036e445bf12a431a670",
+      "mode": "100644",
+      "size": 315
+    },
+    {
+      "path": "extensions/audio-video-properties/meson.build",
+      "sha": "e78e7f60d0dfd45379ec4221e01cee0873f79376",
+      "mode": "100644",
+      "size": 535
+    },
+    {
+      "path": "extensions/audio-video-properties/totem-gst-helpers.c",
+      "sha": "7fa0a3849e5b13363c62d8548a9e7b82dcca1732",
+      "mode": "100644",
+      "size": 2035
+    },
+    {
+      "path": "extensions/audio-video-properties/totem-gst-helpers.h",
+      "sha": "9ec559cae9f621e90019afd28233765d22dda510",
+      "mode": "100644",
+      "size": 966
+    },
+    {
+      "path": "extensions/audio-video-properties/totem-mime-types.h",
+      "sha": "3e6121a4dd33f4e243a6ddd08e0a722a8f3a1f43",
+      "mode": "100644",
+      "size": 2210
+    },
+    {
+      "path": "extensions/audio-video-properties/totem-properties-main.c",
+      "sha": "e00a7614ce2a62f2a9c9b018a1db5926e4e6aec6",
+      "mode": "100644",
+      "size": 4556
+    },
+    {
+      "path": "extensions/audio-video-properties/totem-properties-view.c",
+      "sha": "0d5c8403d916a216b81b9125cb7785ca269d5b61",
+      "mode": "100644",
+      "size": 13184
+    },
+    {
+      "path": "extensions/audio-video-properties/totem-properties-view.h",
+      "sha": "599085966082456f1196c75921e0ddfaafedd302",
+      "mode": "100644",
+      "size": 1987
+    },
+    {
+      "path": "extensions/image-properties/meson.build",
+      "sha": "8246b68f7e30c1816d417321acc40453d645113e",
+      "mode": "100644",
+      "size": 393
+    },
+    {
+      "path": "extensions/image-properties/nautilus-image-properties-model-provider.c",
+      "sha": "2ea2f2f147ad97c30a49d49ff070248a27f5aca0",
+      "mode": "100644",
+      "size": 3014
+    },
+    {
+      "path": "extensions/image-properties/nautilus-image-properties-model-provider.h",
+      "sha": "f56b93961204ebded5c000bbf9c882d96d5ef51d",
+      "mode": "100644",
+      "size": 1185
+    },
+    {
+      "path": "extensions/image-properties/nautilus-image-properties-model.c",
+      "sha": "984e134f9f9f1cc3b79e7748b6f71c44bb5c104c",
+      "mode": "100644",
+      "size": 14168
+    },
+    {
+      "path": "extensions/image-properties/nautilus-image-properties-model.h",
+      "sha": "673c8e6b77e3e040099359bd7fe98dc69b3e5da5",
+      "mode": "100644",
+      "size": 879
+    },
+    {
+      "path": "extensions/image-properties/nautilus-image-properties-module.c",
+      "sha": "1c0f15e23b11a9ff0c04c75fdebdce5996a67f21",
+      "mode": "100644",
+      "size": 1494
+    },
+    {
+      "path": "extensions/meson.build",
+      "sha": "a10349cac4a1f54f8f96e0c334cb9815cf83048e",
+      "mode": "100644",
+      "size": 60
+    },
+    {
+      "path": "gcovr.cfg",
+      "sha": "b6d5320b17ef25f6d99f4fc2c90b2fd593cb1c7b",
+      "mode": "100644",
+      "size": 237
+    },
+    {
+      "path": "libnautilus-extension/LICENSE",
+      "sha": "e9ab0b39d528089159c992bb0fdba04ec568cc3b",
+      "mode": "100644",
+      "size": 24486
+    },
+    {
+      "path": "libnautilus-extension/meson.build",
+      "sha": "a59c78104f241c1a0e76642f64f24a5c63d13ad1",
+      "mode": "100644",
+      "size": 2759
+    },
+    {
+      "path": "libnautilus-extension/nautilus-column-provider.c",
+      "sha": "6e07845e9541cf14afa34a3d0eee3d7b74e6d0da",
+      "mode": "100644",
+      "size": 2201
+    },
+    {
+      "path": "libnautilus-extension/nautilus-column-provider.h",
+      "sha": "7fb842437d1dae9c21a4325db0d984a879ba8228",
+      "mode": "100644",
+      "size": 1869
+    },
+    {
+      "path": "libnautilus-extension/nautilus-column.c",
+      "sha": "3f9a7e463323c1cfdf2dc7c75ae84a26e64a36b0",
+      "mode": "100644",
+      "size": 12125
+    },
+    {
+      "path": "libnautilus-extension/nautilus-column.h",
+      "sha": "3feeac5bf92dab76c786b5c68e1df4add76474be",
+      "mode": "100644",
+      "size": 1478
+    },
+    {
+      "path": "libnautilus-extension/nautilus-extension-private.h",
+      "sha": "2c49752d9e8a33f455793526d595125c67c51961",
+      "mode": "100644",
+      "size": 1050
+    },
+    {
+      "path": "libnautilus-extension/nautilus-extension.h",
+      "sha": "9bda1af64682dd02ab95aa3cb995b8a1cd492897",
+      "mode": "100644",
+      "size": 2292
+    },
+    {
+      "path": "libnautilus-extension/nautilus-file-info.c",
+      "sha": "68f5375e26a0230f461619e12d5a91b4e3c1f037",
+      "mode": "100644",
+      "size": 14941
+    },
+    {
+      "path": "libnautilus-extension/nautilus-file-info.h",
+      "sha": "80c15690bb88f9d1a753ecd7632f7abd72bd2a0b",
+      "mode": "100644",
+      "size": 6047
+    },
+    {
+      "path": "libnautilus-extension/nautilus-info-provider.c",
+      "sha": "4c37d97e94b6bb610a4fb71e8343428bee7dce06",
+      "mode": "100644",
+      "size": 5077
+    },
+    {
+      "path": "libnautilus-extension/nautilus-info-provider.h",
+      "sha": "cecb9ad325202abb3d967d3053d4bea2b66fff4a",
+      "mode": "100644",
+      "size": 4246
+    },
+    {
+      "path": "libnautilus-extension/nautilus-menu-item.c",
+      "sha": "757e0862346fb372ca425d2309d5df508b828d91",
+      "mode": "100644",
+      "size": 12284
+    },
+    {
+      "path": "libnautilus-extension/nautilus-menu-provider.c",
+      "sha": "7b6c54118ca510807f7494c7a239ec8b04aba3b2",
+      "mode": "100644",
+      "size": 3973
+    },
+    {
+      "path": "libnautilus-extension/nautilus-menu-provider.h",
+      "sha": "20150df2367ca5590173d129237e512a0995bebe",
+      "mode": "100644",
+      "size": 2455
+    },
+    {
+      "path": "libnautilus-extension/nautilus-menu.c",
+      "sha": "72fd97d8f031695b430c729c175131adce9efc85",
+      "mode": "100644",
+      "size": 3834
+    },
+    {
+      "path": "libnautilus-extension/nautilus-menu.h",
+      "sha": "c137db0fe1926d2237a108923ef395c55aeca171",
+      "mode": "100644",
+      "size": 2544
+    },
+    {
+      "path": "libnautilus-extension/nautilus-properties-item.c",
+      "sha": "3588004c33904886fdc46db64a0a337dc6c7dac7",
+      "mode": "100644",
+      "size": 4781
+    },
+    {
+      "path": "libnautilus-extension/nautilus-properties-item.h",
+      "sha": "1c6d2d7dfb4a530528279f4330bbaeae3de3ae5c",
+      "mode": "100644",
+      "size": 893
+    },
+    {
+      "path": "libnautilus-extension/nautilus-properties-model-provider.c",
+      "sha": "6f348f3690262c4f4cf442e69c526804d6633249",
+      "mode": "100644",
+      "size": 1578
+    },
+    {
+      "path": "libnautilus-extension/nautilus-properties-model-provider.h",
+      "sha": "88ab6869e04281b7804a503f0d3f64e0e8688f5e",
+      "mode": "100644",
+      "size": 1034
+    },
+    {
+      "path": "libnautilus-extension/nautilus-properties-model.c",
+      "sha": "bcf7d14ad06e8ea19cba2bb9573a51bd16e4f155",
+      "mode": "100644",
+      "size": 5979
+    },
+    {
+      "path": "libnautilus-extension/nautilus-properties-model.h",
+      "sha": "17305fc3ef425623c0c1b0fda196183ca0c48c9f",
+      "mode": "100644",
+      "size": 1044
+    },
+    {
+      "path": "meson.build",
+      "sha": "b53b0ec00cc480a1c812c6ef118591168d09b54b",
+      "mode": "100644",
+      "size": 7679
+    },
+    {
+      "path": "meson_options.txt",
+      "sha": "54e9687640eef53859dd5a18b5905d8083da0456",
+      "mode": "100644",
+      "size": 1327
+    },
+    {
+      "path": "nautilus.doap",
+      "sha": "8535199015265d2ef1a393c114765aecbcdfe3b9",
+      "mode": "100644",
+      "size": 1384
+    },
+    {
+      "path": "po/LINGUAS",
+      "sha": "8554f4814a8120b3ede4d37626bcb95defc36638",
+      "mode": "100644",
+      "size": 490
+    },
+    {
+      "path": "po/POTFILES.in",
+      "sha": "67aa5516dfcc4ee5cb14aa36d56e700e2eebc993",
+      "mode": "100644",
+      "size": 4274
+    },
+    {
+      "path": "po/POTFILES.skip",
+      "sha": "0fb3682e8e6ef4aaf91af5e558d21209f3bb4f60",
+      "mode": "100644",
+      "size": 103
+    },
+    {
+      "path": "po/ab.po",
+      "sha": "467632c167649f22d7194c01dca75aea94ef02b7",
+      "mode": "100644",
+      "size": 137047
+    },
+    {
+      "path": "po/af.po",
+      "sha": "94bb2d3d000bc5420363759e5a9d5077b661fe92",
+      "mode": "100644",
+      "size": 312962
+    },
+    {
+      "path": "po/am.po",
+      "sha": "3bfc1661caac9c24c5296628810a9e24096f62a6",
+      "mode": "100644",
+      "size": 183502
+    },
+    {
+      "path": "po/an.po",
+      "sha": "6e15a9697b8d846c59f1a64c89e610ac2a8f71d9",
+      "mode": "100644",
+      "size": 139478
+    },
+    {
+      "path": "po/ar.po",
+      "sha": "e6746c3310011a1e7148f42689200632c2a75ee2",
+      "mode": "100644",
+      "size": 330980
+    },
+    {
+      "path": "po/as.po",
+      "sha": "d86ba2bdf55c324051547cdfea0e5e9a96c8ac91",
+      "mode": "100644",
+      "size": 230325
+    },
+    {
+      "path": "po/ast.po",
+      "sha": "c707cb4abc10ee9fc481bf5868a31998f4aac26d",
+      "mode": "100644",
+      "size": 238126
+    },
+    {
+      "path": "po/az.po",
+      "sha": "2c98b0c1c12c9e2e841eeaccf19f9c03fa7e5226",
+      "mode": "100644",
+      "size": 179489
+    },
+    {
+      "path": "po/be.po",
+      "sha": "1e77975147486693a3e975c4cb952bf37b4ff8f6",
+      "mode": "100644",
+      "size": 218136
+    },
+    {
+      "path": "po/be@latin.po",
+      "sha": "c2450345db92284ee090142403b3252a439cd2e3",
+      "mode": "100644",
+      "size": 223211
+    },
+    {
+      "path": "po/bg.po",
+      "sha": "d64625e47899d6764f1eb6d59ea69d41d7c717ed",
+      "mode": "100644",
+      "size": 208828
+    },
+    {
+      "path": "po/bn.po",
+      "sha": "0ebe8a1deff10bed262b43fc7d25e082343e52a4",
+      "mode": "100644",
+      "size": 313544
+    },
+    {
+      "path": "po/bn_IN.po",
+      "sha": "5fa61cfb2581c4e49771edb25472cb0cdaa27a2a",
+      "mode": "100644",
+      "size": 324223
+    },
+    {
+      "path": "po/bo.po",
+      "sha": "6688a445ef833ebfa7ee249bfa4c64dd10dbfd7a",
+      "mode": "100644",
+      "size": 321342
+    },
+    {
+      "path": "po/br.po",
+      "sha": "aaa53774cd44805575d7bc19b0f3dee3705725c7",
+      "mode": "100644",
+      "size": 246728
+    },
+    {
+      "path": "po/bs.po",
+      "sha": "0b889c3ec6da42c368feb4530c26bdf88de53883",
+      "mode": "100644",
+      "size": 147620
+    },
+    {
+      "path": "po/ca.po",
+      "sha": "5ca6bf74ed98055278a18e600eb30ad64e40edc9",
+      "mode": "100644",
+      "size": 180334
+    },
+    {
+      "path": "po/ca@valencia.po",
+      "sha": "a3cb2138ce0c4d4dd3eaaba6ab81a77d28fa4dfd",
+      "mode": "100644",
+      "size": 213204
+    },
+    {
+      "path": "po/ckb.po",
+      "sha": "97588d99d9f50f92ea9ef57d47485bfe6e4f2e60",
+      "mode": "100644",
+      "size": 142773
+    },
+    {
+      "path": "po/crh.po",
+      "sha": "674b8148c6651f21ddd66faa5f7aeba56998788d",
+      "mode": "100644",
+      "size": 300611
+    },
+    {
+      "path": "po/cs.po",
+      "sha": "951af567361cea25cd7104b65e1a9ad8f5002077",
+      "mode": "100644",
+      "size": 201978
+    },
+    {
+      "path": "po/cy.po",
+      "sha": "e7e8ed6fc378a12a85868c400cb27d407985830f",
+      "mode": "100644",
+      "size": 269060
+    },
+    {
+      "path": "po/da.po",
+      "sha": "ff3baca89d264ef8f947a515ba380e357b0ae4c4",
+      "mode": "100644",
+      "size": 253518
+    },
+    {
+      "path": "po/de.po",
+      "sha": "25a630df5fcf52df1edbdb34ff14ddb60339c61c",
+      "mode": "100644",
+      "size": 217721
+    },
+    {
+      "path": "po/dz.po",
+      "sha": "d7c6ba4524f3f9ff9a0675cedca5c8c4600df6f0",
+      "mode": "100644",
+      "size": 338339
+    },
+    {
+      "path": "po/el.po",
+      "sha": "707c58a946507a7ad58bf41512c3389a517ebcc6",
+      "mode": "100644",
+      "size": 264147
+    },
+    {
+      "path": "po/en@shaw.po",
+      "sha": "e0484236381027e38e6aad3414983b82446bb6e8",
+      "mode": "100644",
+      "size": 324514
+    },
+    {
+      "path": "po/en_CA.po",
+      "sha": "f19f7a589b3e1c15b01861b7525b8cb332c0c142",
+      "mode": "100644",
+      "size": 195093
+    },
+    {
+      "path": "po/en_GB.po",
+      "sha": "cab468a3f5e643fb632e975491ec4ddaeaa93b96",
+      "mode": "100644",
+      "size": 171276
+    },
+    {
+      "path": "po/eo.po",
+      "sha": "ceb108e3022d49272a5877560e192b4da8a2228e",
+      "mode": "100644",
+      "size": 173243
+    },
+    {
+      "path": "po/es.po",
+      "sha": "2d9aec8871852401ee830e3af40f237d180b780a",
+      "mode": "100644",
+      "size": 404656
+    },
+    {
+      "path": "po/et.po",
+      "sha": "6fb4dfe6bb297376fa4655f1dd52449c064dba3e",
+      "mode": "100644",
+      "size": 118512
+    },
+    {
+      "path": "po/eu.po",
+      "sha": "079df616251b1e819f3dbf35e6c34ffbc7f22e89",
+      "mode": "100644",
+      "size": 210030
+    },
+    {
+      "path": "po/fa.po",
+      "sha": "6b80d86bf1a72ff1705ba46ebb05f2ac4b80cfdf",
+      "mode": "100644",
+      "size": 431974
+    },
+    {
+      "path": "po/fi.po",
+      "sha": "18a9f6674224646d8fc32b149a66e40652507c8b",
+      "mode": "100644",
+      "size": 251747
+    },
+    {
+      "path": "po/fo.po",
+      "sha": "3114be79de76d0d2b68adee511e2bcd84a79b127",
+      "mode": "100644",
+      "size": 175699
+    },
+    {
+      "path": "po/fr.po",
+      "sha": "22f2fc9130f40390599fc847627a30de3a4f143b",
+      "mode": "100644",
+      "size": 185534
+    },
+    {
+      "path": "po/fur.po",
+      "sha": "f2440fa94288040b4cd1eda4f7b6b3e96ae9b796",
+      "mode": "100644",
+      "size": 261794
+    },
+    {
+      "path": "po/fy.po",
+      "sha": "4eb8dc752958c13b90769b59cb175e5c0cd29e67",
+      "mode": "100644",
+      "size": 194574
+    },
+    {
+      "path": "po/ga.po",
+      "sha": "dade1ac1fe13c87cc79faa71ab88e98db62e41e8",
+      "mode": "100644",
+      "size": 138229
+    },
+    {
+      "path": "po/gd.po",
+      "sha": "6af1d3654319157d16026e3a07a224ca04d870e9",
+      "mode": "100644",
+      "size": 235992
+    },
+    {
+      "path": "po/gl.po",
+      "sha": "e139ec426b101a9f96b931817ae2986d5ee8657d",
+      "mode": "100644",
+      "size": 197348
+    },
+    {
+      "path": "po/gu.po",
+      "sha": "588e97d55f4fba101b16436266feded46870bd8e",
+      "mode": "100644",
+      "size": 284493
+    },
+    {
+      "path": "po/gv.po",
+      "sha": "37ddb13e56eacd2dbc607be7e47cd96a1a11206c",
+      "mode": "100644",
+      "size": 252455
+    },
+    {
+      "path": "po/ha.po",
+      "sha": "5d789d2ccaac7d2778aef5cd8962ba95d7ed0e6a",
+      "mode": "100644",
+      "size": 248381
+    },
+    {
+      "path": "po/he.po",
+      "sha": "090a8f8eb9c555c7a69293e76efd01aa52b0797c",
+      "mode": "100644",
+      "size": 392489
+    },
+    {
+      "path": "po/hi.po",
+      "sha": "7af334f0bf12e44f7c32108956e5036a2d6fdbdf",
+      "mode": "100644",
+      "size": 229545
+    },
+    {
+      "path": "po/hr.po",
+      "sha": "be2f06b34ed5fc4baaa056bfda6d73e7fc4c7867",
+      "mode": "100644",
+      "size": 203402
+    },
+    {
+      "path": "po/hu.po",
+      "sha": "368360d37302b68f5b134c8933f3b7be6755e987",
+      "mode": "100644",
+      "size": 180289
+    },
+    {
+      "path": "po/hy.po",
+      "sha": "5e91c68058bd5004562a1090eab9438b68ae0dfe",
+      "mode": "100644",
+      "size": 229217
+    },
+    {
+      "path": "po/ia.po",
+      "sha": "cfdfea3e2e3cb9164d9d78c033021e4b79308cfc",
+      "mode": "100644",
+      "size": 139481
+    },
+    {
+      "path": "po/id.po",
+      "sha": "6cabcd77b72303a1a7d7aafa7c7c08f6ac7e50de",
+      "mode": "100644",
+      "size": 171609
+    },
+    {
+      "path": "po/ie.po",
+      "sha": "879e06f400962a2be9f18cc3cbdc2a2bd283d37a",
+      "mode": "100644",
+      "size": 152536
+    },
+    {
+      "path": "po/ig.po",
+      "sha": "fb93dedcac3c7fda939c03c61cc13031c880f4a3",
+      "mode": "100644",
+      "size": 257284
+    },
+    {
+      "path": "po/io.po",
+      "sha": "82d066b1f7a5326478e6cf47b3f78a4937680a7d",
+      "mode": "100644",
+      "size": 163639
+    },
+    {
+      "path": "po/is.po",
+      "sha": "0ba26188314c3b280cf0da0c1b60d9576632f331",
+      "mode": "100644",
+      "size": 255733
+    },
+    {
+      "path": "po/it.po",
+      "sha": "7e75e44349bddbca7f98d80da5eadf52e55adb59",
+      "mode": "100644",
+      "size": 195432
+    },
+    {
+      "path": "po/ja.po",
+      "sha": "fa598bd95b962570d65eb82a1fb2860ffeaaef9f",
+      "mode": "100644",
+      "size": 225232
+    },
+    {
+      "path": "po/ka.po",
+      "sha": "39c1996e955333494ff3dac8ee23da4df20398e0",
+      "mode": "100644",
+      "size": 267410
+    },
+    {
+      "path": "po/kab.po",
+      "sha": "aa16a5f635373d9249795b6ee819a8791207d0e2",
+      "mode": "100644",
+      "size": 152755
+    },
+    {
+      "path": "po/kk.po",
+      "sha": "4873790495fc29585877f109da642e96d55ac6ab",
+      "mode": "100644",
+      "size": 305234
+    },
+    {
+      "path": "po/km.po",
+      "sha": "1a440b67babbbcba29b1a8d87ce6e7b55b410bfc",
+      "mode": "100644",
+      "size": 148493
+    },
+    {
+      "path": "po/kn.po",
+      "sha": "adf6e7c467700b86cdeefda89dbc6c2358ecf474",
+      "mode": "100644",
+      "size": 254285
+    },
+    {
+      "path": "po/ko.po",
+      "sha": "a8470bcb6915555a957f830537e374077db73249",
+      "mode": "100644",
+      "size": 177436
+    },
+    {
+      "path": "po/ku.po",
+      "sha": "1ac73d586ad970729e390d5a28c034d3cd2d567b",
+      "mode": "100644",
+      "size": 216858
+    },
+    {
+      "path": "po/ky.po",
+      "sha": "49fe150428ed40dc2e2ec5cb6201ab737cb3e91c",
+      "mode": "100644",
+      "size": 157732
+    },
+    {
+      "path": "po/li.po",
+      "sha": "ffd1cc9f2f10281ec5d620e2c19a6e0178a85268",
+      "mode": "100644",
+      "size": 258482
+    },
+    {
+      "path": "po/ln.po",
+      "sha": "f81b05a40fc9e65f268ad4d65038647e1ef1332c",
+      "mode": "100644",
+      "size": 162307
+    },
+    {
+      "path": "po/lt.po",
+      "sha": "5f7373ef9072ece784b3658d52c905c91924fa80",
+      "mode": "100644",
+      "size": 259691
+    },
+    {
+      "path": "po/lv.po",
+      "sha": "0cf975770ab6afc9d70c45a6b0a3613b28bd0756",
+      "mode": "100644",
+      "size": 207479
+    },
+    {
+      "path": "po/mai.po",
+      "sha": "1201b4e498915858908bc9d09b3678d67bf14536",
+      "mode": "100644",
+      "size": 244951
+    },
+    {
+      "path": "po/meson.build",
+      "sha": "b1b7d9d843d196c97f0eb661ef1062637efbedab",
+      "mode": "100644",
+      "size": 41
+    },
+    {
+      "path": "po/mg.po",
+      "sha": "f4db39c4fb2b7a965f60247646a7b1794eddf0d0",
+      "mode": "100644",
+      "size": 203629
+    },
+    {
+      "path": "po/mi.po",
+      "sha": "3442ee6079952dcb567ea4aed9d96b08db26a9e9",
+      "mode": "100644",
+      "size": 146198
+    },
+    {
+      "path": "po/mjw.po",
+      "sha": "3b515288927838f4e60d133aa8e049e8ba73acc7",
+      "mode": "100644",
+      "size": 165061
+    },
+    {
+      "path": "po/mk.po",
+      "sha": "67a62bbe956b2b7fd4a8884fed2b164caabe7c61",
+      "mode": "100644",
+      "size": 236337
+    },
+    {
+      "path": "po/ml.po",
+      "sha": "290959c3ecc0530ea6509a4640cbbafbd45ff9ec",
+      "mode": "100644",
+      "size": 436105
+    },
+    {
+      "path": "po/mn.po",
+      "sha": "417a80b90026986f43a26316de315a335ce769d5",
+      "mode": "100644",
+      "size": 257905
+    },
+    {
+      "path": "po/mr.po",
+      "sha": "a68ada0bbef296efa66d8fc0b6a1218545f5cf32",
+      "mode": "100644",
+      "size": 279516
+    },
+    {
+      "path": "po/ms.po",
+      "sha": "84715ed7d3d635f145d467952283f09d2f11d87f",
+      "mode": "100644",
+      "size": 325590
+    },
+    {
+      "path": "po/my.po",
+      "sha": "fa755d6daa03fc970731959e1a8eb260e15cf234",
+      "mode": "100644",
+      "size": 253321
+    },
+    {
+      "path": "po/nb.po",
+      "sha": "b764211b653e0697bbe1b84188075437a2e8bc81",
+      "mode": "100644",
+      "size": 170298
+    },
+    {
+      "path": "po/nds.po",
+      "sha": "0d144e52ac9ed455bbaad6281c86004c23ae2d3c",
+      "mode": "100644",
+      "size": 199256
+    },
+    {
+      "path": "po/ne.po",
+      "sha": "33aecb3dbe32eb9c032949d6a3df7f43c12fee6a",
+      "mode": "100644",
+      "size": 422445
+    },
+    {
+      "path": "po/nl.po",
+      "sha": "bfa759edf1fa0076dabd9d675e156d08673d4066",
+      "mode": "100644",
+      "size": 238800
+    },
+    {
+      "path": "po/nn.po",
+      "sha": "ed0fb2eaae43c0669eed02449305e51810942cd0",
+      "mode": "100644",
+      "size": 244015
+    },
+    {
+      "path": "po/nso.po",
+      "sha": "e83498b1470c3dd01f100fd2c969829e8049f261",
+      "mode": "100644",
+      "size": 286302
+    },
+    {
+      "path": "po/oc.po",
+      "sha": "b23878492deae495a6ebe8d0954110e0905617a6",
+      "mode": "100644",
+      "size": 264887
+    },
+    {
+      "path": "po/or.po",
+      "sha": "8b397baa0195fe9a576588883088fcf043efc3a4",
+      "mode": "100644",
+      "size": 362127
+    },
+    {
+      "path": "po/pa.po",
+      "sha": "22d24ada441326ccbda20af65856d36ee9cc9aab",
+      "mode": "100644",
+      "size": 424576
+    },
+    {
+      "path": "po/pl.po",
+      "sha": "82b49e9e0ce43dcd830019b64724b00bc166aea3",
+      "mode": "100644",
+      "size": 183422
+    },
+    {
+      "path": "po/ps.po",
+      "sha": "d87a1c831c0da57035892636fc593a66e3f8b895",
+      "mode": "100644",
+      "size": 182150
+    },
+    {
+      "path": "po/pt.po",
+      "sha": "8f39584e30959982f25214a1b189771bcf6c0c5f",
+      "mode": "100644",
+      "size": 227943
+    },
+    {
+      "path": "po/pt_BR.po",
+      "sha": "2a75d139ed179585d965f75be2e7b93aa9a797ef",
+      "mode": "100644",
+      "size": 210461
+    },
+    {
+      "path": "po/ro.po",
+      "sha": "a73aaf3f72882e708bd4fd71b0915c4aacbb412b",
+      "mode": "100644",
+      "size": 183394
+    },
+    {
+      "path": "po/ru.po",
+      "sha": "d44274a90f6332209ed1ef47d0d9d84ae311c03c",
+      "mode": "100644",
+      "size": 244856
+    },
+    {
+      "path": "po/rw.po",
+      "sha": "3343d3927d8a8f23ec9886bbc28c5ee277299b79",
+      "mode": "100644",
+      "size": 203556
+    },
+    {
+      "path": "po/sat.po",
+      "sha": "7e9c902008559408a93f5e373e10e222f572b0dd",
+      "mode": "100644",
+      "size": 235771
+    },
+    {
+      "path": "po/si.po",
+      "sha": "10044527bd960d988db74af762f63ea2a8acfca5",
+      "mode": "100644",
+      "size": 219239
+    },
+    {
+      "path": "po/sk.po",
+      "sha": "beaff920b251572efa2d3723779002e57ef6ad5f",
+      "mode": "100644",
+      "size": 267745
+    },
+    {
+      "path": "po/sl.po",
+      "sha": "be62d676d9102176f0fea5247e1786e41313341b",
+      "mode": "100644",
+      "size": 183183
+    },
+    {
+      "path": "po/sq.po",
+      "sha": "c40b5a3702c9f2c18ae9ac469a06940ed21f9368",
+      "mode": "100644",
+      "size": 231736
+    },
+    {
+      "path": "po/sr.po",
+      "sha": "1abd5ad3a4208fef5e789f2b726847f411f6e243",
+      "mode": "100644",
+      "size": 213097
+    },
+    {
+      "path": "po/sr@ije.po",
+      "sha": "1bbc472efee9a1d8c64e9d0f0cfbca512f891995",
+      "mode": "100644",
+      "size": 268036
+    },
+    {
+      "path": "po/sr@latin.po",
+      "sha": "89d45c5e8b2e947bc89303407e44aa1b7ec9657a",
+      "mode": "100644",
+      "size": 253846
+    },
+    {
+      "path": "po/sv.po",
+      "sha": "f1b215b5203da8c6ecdc1a6b7e1845697416c351",
+      "mode": "100644",
+      "size": 230160
+    },
+    {
+      "path": "po/ta.po",
+      "sha": "290325b297466da3f2b32261aabe9284a708ebfa",
+      "mode": "100644",
+      "size": 325706
+    },
+    {
+      "path": "po/te.po",
+      "sha": "f9aecb35d2b2815599a305dacc6fcf707a235f79",
+      "mode": "100644",
+      "size": 352733
+    },
+    {
+      "path": "po/tg.po",
+      "sha": "7940dc7122a0ccbbf552f45f30b8bd0c676ba4fd",
+      "mode": "100644",
+      "size": 207404
+    },
+    {
+      "path": "po/th.po",
+      "sha": "14c0b03eb845cda1a0767be514a5e8d28963a433",
+      "mode": "100644",
+      "size": 272847
+    },
+    {
+      "path": "po/tk.po",
+      "sha": "69e06ffa19e9ce4c36261ebc8f16cb77b3422320",
+      "mode": "100644",
+      "size": 193980
+    },
+    {
+      "path": "po/tr.po",
+      "sha": "df27622d60cb5df19fddba92b2ea460a552b8e6e",
+      "mode": "100644",
+      "size": 177640
+    },
+    {
+      "path": "po/ug.po",
+      "sha": "bc8d327c2c4db94815b41d8ce73573069370d53a",
+      "mode": "100644",
+      "size": 351342
+    },
+    {
+      "path": "po/uk.po",
+      "sha": "65c90a175917acfed4780caf24c8e860e0f15cd7",
+      "mode": "100644",
+      "size": 256410
+    },
+    {
+      "path": "po/uz.po",
+      "sha": "6055dde15af1ef4dd88f386fe1dcdc85190b5d2f",
+      "mode": "100644",
+      "size": 233827
+    },
+    {
+      "path": "po/uz@cyrillic.po",
+      "sha": "71adfb4e79bf26c4b05ad59d6d9a509f84326923",
+      "mode": "100644",
+      "size": 219767
+    },
+    {
+      "path": "po/vi.po",
+      "sha": "1e52fd27893554c402ea10d433b33017b83a1bf7",
+      "mode": "100644",
+      "size": 266555
+    },
+    {
+      "path": "po/wa.po",
+      "sha": "ac45079610ec62c0a6e5aec0751dbdd3e1772526",
+      "mode": "100644",
+      "size": 193166
+    },
+    {
+      "path": "po/xh.po",
+      "sha": "3e0a3360ad55899cc729390f5f04be91a3fcedf0",
+      "mode": "100644",
+      "size": 214969
+    },
+    {
+      "path": "po/yi.po",
+      "sha": "2e22196b59e97f76c08e89eba7ccd2a440f6930b",
+      "mode": "100644",
+      "size": 146589
+    },
+    {
+      "path": "po/yo.po",
+      "sha": "a29b08f050383208291e3a17b6c05fbaf161980f",
+      "mode": "100644",
+      "size": 275835
+    },
+    {
+      "path": "po/zh_CN.po",
+      "sha": "e5c41d8946a9e4f5ccdce47b9b6dd3470b30de15",
+      "mode": "100644",
+      "size": 213014
+    },
+    {
+      "path": "po/zh_HK.po",
+      "sha": "a934b5cbc4bc55073dcf0b35051de4847e489766",
+      "mode": "100644",
+      "size": 169283
+    },
+    {
+      "path": "po/zh_TW.po",
+      "sha": "101604dd637aeae77f5d2a8ddc4949e55adfc6c9",
+      "mode": "100644",
+      "size": 258193
+    },
+    {
+      "path": "po/zu.po",
+      "sha": "abcf8703dd9c50c61ed59ec94adc1610ba37d14e",
+      "mode": "100644",
+      "size": 203069
+    },
+    {
+      "path": "src/meson.build",
+      "sha": "2fe4ffbc3b75182f4540f9fd2be99e3ffa7bd281",
+      "mode": "100644",
+      "size": 10017
+    },
+    {
+      "path": "src/nautilus-app-chooser-widget.c",
+      "sha": "d3fd8efa870212d21bcf076fa090be5e15163196",
+      "mode": "100644",
+      "size": 23766
+    },
+    {
+      "path": "src/nautilus-app-chooser-widget.h",
+      "sha": "ade1df30663bfe504aa92a8a447231e48b54d1e0",
+      "mode": "100644",
+      "size": 1163
+    },
+    {
+      "path": "src/nautilus-app-chooser.c",
+      "sha": "5114c4032daa52cec05211deede5c8522fe7fe58",
+      "mode": "100644",
+      "size": 11474
+    },
+    {
+      "path": "src/nautilus-app-chooser.h",
+      "sha": "8ebd4209d9908ffdd5d14d7158be6679084d46d5",
+      "mode": "100644",
+      "size": 498
+    },
+    {
+      "path": "src/nautilus-application.c",
+      "sha": "1fafd9586a3ee82bdb912b90257f6d651d1638f7",
+      "mode": "100644",
+      "size": 45126
+    },
+    {
+      "path": "src/nautilus-application.h",
+      "sha": "fac5ee856f1e3ddfb3687d89c4e9dd1032d80afd",
+      "mode": "100644",
+      "size": 3255
+    },
+    {
+      "path": "src/nautilus-autorun-software.c",
+      "sha": "d9db6a25bf43f0b26acacdcf0a21f27bd39a82d6",
+      "mode": "100644",
+      "size": 8183
+    },
+    {
+      "path": "src/nautilus-batch-rename-dialog.c",
+      "sha": "c0c46de21588ffaec70c322dfebe4755a81545a1",
+      "mode": "100644",
+      "size": 57430
+    },
+    {
+      "path": "src/nautilus-batch-rename-dialog.h",
+      "sha": "a2d0e420648d8f5dd78a23a65252903ef67399c0",
+      "mode": "100644",
+      "size": 5509
+    },
+    {
+      "path": "src/nautilus-batch-rename-item.c",
+      "sha": "948524a9245e6c2ded65e10a2d4155085b5592e5",
+      "mode": "100644",
+      "size": 7007
+    },
+    {
+      "path": "src/nautilus-batch-rename-item.h",
+      "sha": "09a941518489c5a980ed340304931edcc67be622",
+      "mode": "100644",
+      "size": 1798
+    },
+    {
+      "path": "src/nautilus-batch-rename-utilities.c",
+      "sha": "3cbd934819591a351656c703fad8c0ed0cb94ba8",
+      "mode": "100644",
+      "size": 29109
+    },
+    {
+      "path": "src/nautilus-batch-rename-utilities.h",
+      "sha": "82627c7be03d4a317ba5d0821e4ab8c588145add",
+      "mode": "100644",
+      "size": 2916
+    },
+    {
+      "path": "src/nautilus-bookmark-list.c",
+      "sha": "776bb72e0831ff5197d3322b1eab9c00beea5bd4",
+      "mode": "100644",
+      "size": 23149
+    },
+    {
+      "path": "src/nautilus-bookmark-list.h",
+      "sha": "57f3dfb2f675448b0932aa421c3bf04da884ca6c",
+      "mode": "100644",
+      "size": 2206
+    },
+    {
+      "path": "src/nautilus-bookmark.c",
+      "sha": "4ff78c208e5547469fa54cbb66f735b35e3d510c",
+      "mode": "100644",
+      "size": 18924
+    },
+    {
+      "path": "src/nautilus-bookmark.h",
+      "sha": "444477b14fd2c7b380ccbe1fa92f638276f6c2a7",
+      "mode": "100644",
+      "size": 2299
+    },
+    {
+      "path": "src/nautilus-clipboard.c",
+      "sha": "9664171e73f2c1b86ce5add24239b5088a9a624b",
+      "mode": "100644",
+      "size": 10797
+    },
+    {
+      "path": "src/nautilus-clipboard.h",
+      "sha": "bc71305df667149afc61292d8f275f2213f691c5",
+      "mode": "100644",
+      "size": 1942
+    },
+    {
+      "path": "src/nautilus-column-chooser.c",
+      "sha": "b7826427ea94d65baed8bc255299d1d7c9c70d8a",
+      "mode": "100644",
+      "size": 22180
+    },
+    {
+      "path": "src/nautilus-column-chooser.h",
+      "sha": "88b559f5351b4b676f2ab45330b4a4f5092ffbe2",
+      "mode": "100644",
+      "size": 1201
+    },
+    {
+      "path": "src/nautilus-column-utilities.c",
+      "sha": "3d95cf4c652c55c55a62822ea0bbac0866c5aba7",
+      "mode": "100644",
+      "size": 15765
+    },
+    {
+      "path": "src/nautilus-column-utilities.h",
+      "sha": "9d2a5e018e60e87c0fab3936b6fbe83513c51115",
+      "mode": "100644",
+      "size": 1798
+    },
+    {
+      "path": "src/nautilus-compress-dialog.c",
+      "sha": "e2882026fc9a9051a6225e06cd280ebc1b28cc62",
+      "mode": "100644",
+      "size": 16212
+    },
+    {
+      "path": "src/nautilus-compress-dialog.h",
+      "sha": "e9c0bbd376515c12e9891aeafd3ff4fe1dbbf14b",
+      "mode": "100644",
+      "size": 1020
+    },
+    {
+      "path": "src/nautilus-date-entry-row.c",
+      "sha": "488e4c8cdbaa172a4dea49d26a8c17b8cd40af48",
+      "mode": "100644",
+      "size": 7039
+    },
+    {
+      "path": "src/nautilus-date-entry-row.h",
+      "sha": "708a3b31dcd15c6c88723ade4aa2a74927b4fdf2",
+      "mode": "100644",
+      "size": 728
+    },
+    {
+      "path": "src/nautilus-date-range-dialog.c",
+      "sha": "268394ce362de2947f75ab1af662575bc0f2417f",
+      "mode": "100644",
+      "size": 7587
+    },
+    {
+      "path": "src/nautilus-date-range-dialog.h",
+      "sha": "bffcf9cfb96d50d61cdc5877792db163d243a128",
+      "mode": "100644",
+      "size": 531
+    },
+    {
+      "path": "src/nautilus-date-utilities.c",
+      "sha": "9a5703102ed8c9c68bda6f5a62b28a3915b6595d",
+      "mode": "100644",
+      "size": 17279
+    },
+    {
+      "path": "src/nautilus-date-utilities.h",
+      "sha": "60a2fbecdad23ca333ff15f1d671936531aeec6a",
+      "mode": "100644",
+      "size": 3519
+    },
+    {
+      "path": "src/nautilus-dbus-launcher.c",
+      "sha": "a5b36d2f8091e758b522ce1b2fa7bb5d9fd3f9ef",
+      "mode": "100644",
+      "size": 9459
+    },
+    {
+      "path": "src/nautilus-dbus-launcher.h",
+      "sha": "46a2f565e7042ca10fa36b11a3f59acca7f19f0f",
+      "mode": "100644",
+      "size": 1304
+    },
+    {
+      "path": "src/nautilus-dbus-manager.c",
+      "sha": "73a574c707a4acc5e4c9418393a84c40c649e86d",
+      "mode": "100644",
+      "size": 17158
+    },
+    {
+      "path": "src/nautilus-dbus-manager.h",
+      "sha": "7ff4f8e94e53d1f1d2600118b1c62dd41afd1c13",
+      "mode": "100644",
+      "size": 1367
+    },
+    {
+      "path": "src/nautilus-dialog-utilities.c",
+      "sha": "697cb954aa24a58b50966cee6f51069147eedba1",
+      "mode": "100644",
+      "size": 6368
+    },
+    {
+      "path": "src/nautilus-dialog-utilities.h",
+      "sha": "14800f91d4632f6c3831c25666a668e1ed021189",
+      "mode": "100644",
+      "size": 1508
+    },
+    {
+      "path": "src/nautilus-directory-async.c",
+      "sha": "7646e1603150292b1aa02d5c3f05441b9621320d",
+      "mode": "100644",
+      "size": 123547
+    },
+    {
+      "path": "src/nautilus-directory-notify.h",
+      "sha": "edf9cdb253e83daf94c19e51b393ecad22efb563",
+      "mode": "100644",
+      "size": 1808
+    },
+    {
+      "path": "src/nautilus-directory-private.h",
+      "sha": "06e440cb7e9915fd90988c716dcce13e903ff7e8",
+      "mode": "100644",
+      "size": 10394
+    },
+    {
+      "path": "src/nautilus-directory.c",
+      "sha": "4c47cc53e2827749eb36ccf763cb8654a732e549",
+      "mode": "100644",
+      "size": 52186
+    },
+    {
+      "path": "src/nautilus-directory.h",
+      "sha": "6df26e43c6b400d23f521657df916f522d52d482",
+      "mode": "100644",
+      "size": 11780
+    },
+    {
+      "path": "src/nautilus-dnd.c",
+      "sha": "ac364613e44ebbc4f2a83ce16a39ec6e6a2b277f",
+      "mode": "100644",
+      "size": 9769
+    },
+    {
+      "path": "src/nautilus-dnd.h",
+      "sha": "4ccefc1bd458b94d996b82c0834d6eb043f2d92f",
+      "mode": "100644",
+      "size": 1468
+    },
+    {
+      "path": "src/nautilus-enum-types.c.template",
+      "sha": "a757949e5f598d57cfb336ed287e3b2aa8cd77ce",
+      "mode": "100644",
+      "size": 821
+    },
+    {
+      "path": "src/nautilus-enum-types.h.template",
+      "sha": "7eb6c5403c2c586ce0dd27f60ffc2e8daf6874d6",
+      "mode": "100644",
+      "size": 532
+    },
+    {
+      "path": "src/nautilus-enums.h",
+      "sha": "921c74b373d9096351e8afe64c7cfb907395cc74",
+      "mode": "100644",
+      "size": 5383
+    },
+    {
+      "path": "src/nautilus-error-reporting.c",
+      "sha": "bb52f0fc76e507dbe7ec3555d73e8742d774bdb1",
+      "mode": "100644",
+      "size": 9309
+    },
+    {
+      "path": "src/nautilus-error-reporting.h",
+      "sha": "699cfe694c6ea481286071c2ba6b4f8715c47fa3",
+      "mode": "100644",
+      "size": 1722
+    },
+    {
+      "path": "src/nautilus-fd-holder.c",
+      "sha": "da8976962d4e03fae743d71bf77996c14929cde3",
+      "mode": "100644",
+      "size": 8262
+    },
+    {
+      "path": "src/nautilus-fd-holder.h",
+      "sha": "ea54998472eb2ec1e78150e4aad6a5997a6d8cde",
+      "mode": "100644",
+      "size": 677
+    },
+    {
+      "path": "src/nautilus-file-changes-queue.c",
+      "sha": "a91e41655e68d8b555b0b5f2afbbf9954a5650db",
+      "mode": "100644",
+      "size": 8788
+    },
+    {
+      "path": "src/nautilus-file-changes-queue.h",
+      "sha": "86ecdfedaaae205bb6dca7fc238e5982449a5c23",
+      "mode": "100644",
+      "size": 1344
+    },
+    {
+      "path": "src/nautilus-file-chooser.c",
+      "sha": "400cd0428286b8d08d5062e6c09b78377ce1da54",
+      "mode": "100644",
+      "size": 36576
+    },
+    {
+      "path": "src/nautilus-file-chooser.h",
+      "sha": "b66c0bf9ff5cb838df40341e9ab13fb264b97a84",
+      "mode": "100644",
+      "size": 1488
+    },
+    {
+      "path": "src/nautilus-file-conflict-dialog.c",
+      "sha": "a5fab54a3add17a0f30526c4d71e18b49c95b80d",
+      "mode": "100644",
+      "size": 14328
+    },
+    {
+      "path": "src/nautilus-file-conflict-dialog.h",
+      "sha": "e53948a26bb4485947f49cc1320a6c206928ce66",
+      "mode": "100644",
+      "size": 3319
+    },
+    {
+      "path": "src/nautilus-file-operations-dbus-data.c",
+      "sha": "8edb2d9d1fe3e8d46d9be44c36fb87d023b9dd3f",
+      "mode": "100644",
+      "size": 1817
+    },
+    {
+      "path": "src/nautilus-file-operations-dbus-data.h",
+      "sha": "2e34e6e5536e28b302ae37ca48068375d8c53078",
+      "mode": "100644",
+      "size": 1422
+    },
+    {
+      "path": "src/nautilus-file-operations.c",
+      "sha": "6c405a712dad9855381de87ff5834a405ce01535",
+      "mode": "100644",
+      "size": 279771
+    },
+    {
+      "path": "src/nautilus-file-operations.h",
+      "sha": "b6f45ce5bcc7cb473644e92a110f11c4fc460344",
+      "mode": "100644",
+      "size": 11605
+    },
+    {
+      "path": "src/nautilus-file-private.h",
+      "sha": "eb0e9a3676531b8d9b7b4f3d3e706b323bf1f740",
+      "mode": "100644",
+      "size": 9501
+    },
+    {
+      "path": "src/nautilus-file-undo-manager.c",
+      "sha": "68d60506ede5e439b1836696cd81ea4e219c181d",
+      "mode": "100644",
+      "size": 8003
+    },
+    {
+      "path": "src/nautilus-file-undo-manager.h",
+      "sha": "1ea96b61781a7f10b6b448ef9b147f044d6fbca9",
+      "mode": "100644",
+      "size": 2040
+    },
+    {
+      "path": "src/nautilus-file-undo-operations.c",
+      "sha": "4db2fa81bb4d05c6970057c856da5b4656da6864",
+      "mode": "100644",
+      "size": 89973
+    },
+    {
+      "path": "src/nautilus-file-undo-operations.h",
+      "sha": "71191943d88159b0f05695339c8454b1ffa1be07",
+      "mode": "100644",
+      "size": 12226
+    },
+    {
+      "path": "src/nautilus-file-utilities.c",
+      "sha": "2b00410381ae56b254858dec516d9a491b6db2dd",
+      "mode": "100644",
+      "size": 40174
+    },
+    {
+      "path": "src/nautilus-file-utilities.h",
+      "sha": "acb24d00ecd2572057d508fd581d1d148fdc1f06",
+      "mode": "100644",
+      "size": 6755
+    },
+    {
+      "path": "src/nautilus-file.c",
+      "sha": "d777d38e43280814ddd9a7f475024cf832ed3c0a",
+      "mode": "100644",
+      "size": 260024
+    },
+    {
+      "path": "src/nautilus-file.h",
+      "sha": "d40943239dd00a28b3a7afa4fbe7a2b305ddc578",
+      "mode": "100644",
+      "size": 33566
+    },
+    {
+      "path": "src/nautilus-filename-utilities.c",
+      "sha": "0d6200f69a7cc5abb585b47078889394ffa4d1ef",
+      "mode": "100644",
+      "size": 15691
+    },
+    {
+      "path": "src/nautilus-filename-utilities.h",
+      "sha": "2129b824b3d807e6767d6e83b4e8ee1c7f666e8b",
+      "mode": "100644",
+      "size": 1335
+    },
+    {
+      "path": "src/nautilus-filename-validator.c",
+      "sha": "952e1cd132dac6324e1e1e88f4e8144746d3e9b3",
+      "mode": "100644",
+      "size": 17315
+    },
+    {
+      "path": "src/nautilus-filename-validator.h",
+      "sha": "ab4a8234d9cdf062a89a05c50290e3432a03f5ac",
+      "mode": "100644",
+      "size": 1461
+    },
+    {
+      "path": "src/nautilus-files-view-dnd.c",
+      "sha": "2611e132e0b5dabdee4e5f271bff1937d875c8b0",
+      "mode": "100644",
+      "size": 6023
+    },
+    {
+      "path": "src/nautilus-files-view-dnd.h",
+      "sha": "a0508a545072ff6ad7eb40f8176b4e4d49645c87",
+      "mode": "100644",
+      "size": 1677
+    },
+    {
+      "path": "src/nautilus-files-view.c",
+      "sha": "768409b39a81be92e81182b092e89ffe241c389d",
+      "mode": "100644",
+      "size": 335241
+    },
+    {
+      "path": "src/nautilus-files-view.h",
+      "sha": "03c0f8b4529f3f721147014228ef2a85f18f34db",
+      "mode": "100644",
+      "size": 6400
+    },
+    {
+      "path": "src/nautilus-floating-bar.c",
+      "sha": "81bfa47dc9ba62f34c91cd5545405e2c7e745833",
+      "mode": "100644",
+      "size": 15705
+    },
+    {
+      "path": "src/nautilus-floating-bar.h",
+      "sha": "007d31bf92c3c6bee2398e2ec84e7914d662b351",
+      "mode": "100644",
+      "size": 1769
+    },
+    {
+      "path": "src/nautilus-freedesktop-dbus.c",
+      "sha": "8c5f7551c8d4422684429d3b479f9e7b956a012a",
+      "mode": "100644",
+      "size": 8638
+    },
+    {
+      "path": "src/nautilus-freedesktop-dbus.h",
+      "sha": "f70cc7d91d8c99541734b4840c1343a2b78ad7d9",
+      "mode": "100644",
+      "size": 1781
+    },
+    {
+      "path": "src/nautilus-global-preferences.c",
+      "sha": "eaf6401a50fadef16e26f721a45dedbff6976a3a",
+      "mode": "100644",
+      "size": 5517
+    },
+    {
+      "path": "src/nautilus-global-preferences.h",
+      "sha": "ca08bfaa6cf27065a2da108d2752a46772248c8e",
+      "mode": "100644",
+      "size": 5447
+    },
+    {
+      "path": "src/nautilus-grid-cell.c",
+      "sha": "61accece187070a2c60531d758bc06a1abca1559",
+      "mode": "100644",
+      "size": 17719
+    },
+    {
+      "path": "src/nautilus-grid-cell.h",
+      "sha": "52da1f81c38e533ed6f8bb65ba4bac2548edf217",
+      "mode": "100644",
+      "size": 723
+    },
+    {
+      "path": "src/nautilus-grid-view-captions-dialog.c",
+      "sha": "e3b1deddf04547e024ea09e112757c33c6a24dad",
+      "mode": "100644",
+      "size": 7796
+    },
+    {
+      "path": "src/nautilus-grid-view-captions-dialog.h",
+      "sha": "9bdf0c1a7d75820e5873be5e51f35a10f84aaacf",
+      "mode": "100644",
+      "size": 482
+    },
+    {
+      "path": "src/nautilus-grid-view.c",
+      "sha": "b10bce15fc27f3e3bf30603c17d381ed851c5691",
+      "mode": "100644",
+      "size": 20208
+    },
+    {
+      "path": "src/nautilus-grid-view.h",
+      "sha": "3e860caa7f4f80b2d7a2ab1af1ca609b7eb7ea4f",
+      "mode": "100644",
+      "size": 398
+    },
+    {
+      "path": "src/nautilus-hash-queue.c",
+      "sha": "092e3670da35e0d301d34c684e534b4e1de94bcb",
+      "mode": "100644",
+      "size": 6581
+    },
+    {
+      "path": "src/nautilus-hash-queue.h",
+      "sha": "c8097bed5eed5ebe86441b972929b9414ec528ca",
+      "mode": "100644",
+      "size": 2946
+    },
+    {
+      "path": "src/nautilus-history-controls.c",
+      "sha": "67ff7df1d1f4c017c322804aa59e352dfdd50517",
+      "mode": "100644",
+      "size": 10529
+    },
+    {
+      "path": "src/nautilus-history-controls.h",
+      "sha": "d02e4a5b30604f3cc2d02a1998da311b27e0a820",
+      "mode": "100644",
+      "size": 381
+    },
+    {
+      "path": "src/nautilus-icon-info.c",
+      "sha": "bee11649b28a705caff40ee7d20a7c2105e8c312",
+      "mode": "100644",
+      "size": 12770
+    },
+    {
+      "path": "src/nautilus-icon-info.h",
+      "sha": "f83b520ded1c6a968f1fae41296be7238e85bd23",
+      "mode": "100644",
+      "size": 556
+    },
+    {
+      "path": "src/nautilus-icon-names.h",
+      "sha": "898e1ab851adc0dbb24d97dd8d08b012f1a4436c",
+      "mode": "100644",
+      "size": 1505
+    },
+    {
+      "path": "src/nautilus-image.c",
+      "sha": "88f2a6e03207aee68a7ea26366490275f25dbe40",
+      "mode": "100644",
+      "size": 29043
+    },
+    {
+      "path": "src/nautilus-image.h",
+      "sha": "81829e84c1a9a586d82fc01a21ff0477d7366edf",
+      "mode": "100644",
+      "size": 1488
+    },
+    {
+      "path": "src/nautilus-internal-place-file.c",
+      "sha": "dbb59d013efadb6227a651493e3898e93b297e56",
+      "mode": "100644",
+      "size": 6754
+    },
+    {
+      "path": "src/nautilus-internal-place-file.h",
+      "sha": "ff1d2efc7b8b3c8446ab71371a907481f247c573",
+      "mode": "100644",
+      "size": 456
+    },
+    {
+      "path": "src/nautilus-keyfile-metadata.c",
+      "sha": "7bea82a7095596035df57ee507c3d86c0d4f0b59",
+      "mode": "100644",
+      "size": 9379
+    },
+    {
+      "path": "src/nautilus-keyfile-metadata.h",
+      "sha": "9f471ca22d60e9569b818d9e172d6e5be1e91073",
+      "mode": "100644",
+      "size": 1736
+    },
+    {
+      "path": "src/nautilus-label-cell.c",
+      "sha": "78564c7a909eb05c711674a92ee0de60295f977a",
+      "mode": "100644",
+      "size": 5314
+    },
+    {
+      "path": "src/nautilus-label-cell.h",
+      "sha": "b476ef9a0bddb03f3aa79c1b1488cbe11afffdba",
+      "mode": "100644",
+      "size": 579
+    },
+    {
+      "path": "src/nautilus-list-base-private.h",
+      "sha": "6209de0635c55bb5003ad7a54f819fbe6839acca",
+      "mode": "100644",
+      "size": 1085
+    },
+    {
+      "path": "src/nautilus-list-base.c",
+      "sha": "aa49bb8873c4fac14a772fef6fcae6c4d59792f0",
+      "mode": "100644",
+      "size": 52031
+    },
+    {
+      "path": "src/nautilus-list-base.h",
+      "sha": "9a494b91e9acfd1ab2954f1df5216e4734ed2d5a",
+      "mode": "100644",
+      "size": 3872
+    },
+    {
+      "path": "src/nautilus-list-view.c",
+      "sha": "7edbb59dcde9a63918bb6047b3e481a323f935a1",
+      "mode": "100644",
+      "size": 43952
+    },
+    {
+      "path": "src/nautilus-list-view.h",
+      "sha": "54c35a9fc2ece5fcd33e6c0a54a1d2e8f753ba1b",
+      "mode": "100644",
+      "size": 564
+    },
+    {
+      "path": "src/nautilus-localsearch-utilities.c",
+      "sha": "d22b5d902090aa5174fc0038379c70c4ccaf86c6",
+      "mode": "100644",
+      "size": 8759
+    },
+    {
+      "path": "src/nautilus-localsearch-utilities.h",
+      "sha": "6e87d7e03cfc71668cbc7fd4f726e23d3759b40c",
+      "mode": "100644",
+      "size": 1313
+    },
+    {
+      "path": "src/nautilus-location-banner.c",
+      "sha": "f56ef897eae0c32ae97c8014a825491352ee8693",
+      "mode": "100644",
+      "size": 10846
+    },
+    {
+      "path": "src/nautilus-location-banner.h",
+      "sha": "84071305e8846064726704ea849efaa9383fe1fb",
+      "mode": "100644",
+      "size": 914
+    },
+    {
+      "path": "src/nautilus-location-entry.c",
+      "sha": "51ad9e979da727b94555fda217b4e2d5843f5297",
+      "mode": "100644",
+      "size": 30307
+    },
+    {
+      "path": "src/nautilus-location-entry.h",
+      "sha": "7000765a8f4b9154c854b57f7e540fad1241bad1",
+      "mode": "100644",
+      "size": 1869
+    },
+    {
+      "path": "src/nautilus-main.c",
+      "sha": "3ca374e8e66f8ff5c8d30e4267a712e216e5dfae",
+      "mode": "100644",
+      "size": 2300
+    },
+    {
+      "path": "src/nautilus-metadata.c",
+      "sha": "e462298ca313e3be312c7d186fbccccd64ebd6e6",
+      "mode": "100644",
+      "size": 1788
+    },
+    {
+      "path": "src/nautilus-metadata.h",
+      "sha": "299e3a823d21221b3175b42fc2008e20401a5f49",
+      "mode": "100644",
+      "size": 1894
+    },
+    {
+      "path": "src/nautilus-mime-actions.c",
+      "sha": "0d7a2e6cfc16c5c11e7ad33abf1ffac8078e42fb",
+      "mode": "100644",
+      "size": 73454
+    },
+    {
+      "path": "src/nautilus-mime-actions.h",
+      "sha": "e553d17769c8baf3e45a1c4abdf64fe75f22e0b8",
+      "mode": "100644",
+      "size": 2143
+    },
+    {
+      "path": "src/nautilus-minimal-cell.c",
+      "sha": "7d8417d25966a699ae018a515c9d98cb612453a8",
+      "mode": "100644",
+      "size": 4913
+    },
+    {
+      "path": "src/nautilus-minimal-cell.h",
+      "sha": "4a3333216cd6d41dfff6d066d2030728b93ef76f",
+      "mode": "100644",
+      "size": 783
+    },
+    {
+      "path": "src/nautilus-module.c",
+      "sha": "125cc21c0189896e66070764407ffd53ea81b5d4",
+      "mode": "100644",
+      "size": 7410
+    },
+    {
+      "path": "src/nautilus-module.h",
+      "sha": "d980870a81d03d75b5edfd6c7d3fc570ea02d970",
+      "mode": "100644",
+      "size": 1393
+    },
+    {
+      "path": "src/nautilus-monitor.c",
+      "sha": "bc32814af455f5ee9a866d5223fa0546f4690b34",
+      "mode": "100644",
+      "size": 5932
+    },
+    {
+      "path": "src/nautilus-monitor.h",
+      "sha": "9a8b2752c7c0bb1b8d253db651a1b35640e65caa",
+      "mode": "100644",
+      "size": 1183
+    },
+    {
+      "path": "src/nautilus-name-cell.c",
+      "sha": "737f66176a721b5cc5c5355c24c899fd4ada5103",
+      "mode": "100644",
+      "size": 17217
+    },
+    {
+      "path": "src/nautilus-name-cell.h",
+      "sha": "3fc82d2832c50169bf88872604086e47f9e67e47",
+      "mode": "100644",
+      "size": 900
+    },
+    {
+      "path": "src/nautilus-network-address-bar.c",
+      "sha": "ff81bb65b1705e1b571720d925d756f7c4091f9d",
+      "mode": "100644",
+      "size": 13438
+    },
+    {
+      "path": "src/nautilus-network-address-bar.h",
+      "sha": "e755d31c0caf9f7dd3c4939bc27b6ac7128fef2e",
+      "mode": "100644",
+      "size": 455
+    },
+    {
+      "path": "src/nautilus-network-cell.c",
+      "sha": "a185781095eb4693a053e4ce6fbb5f8b2d8c40ad",
+      "mode": "100644",
+      "size": 5158
+    },
+    {
+      "path": "src/nautilus-network-cell.h",
+      "sha": "6b73c03bc387662c802249956153fafbecc61a75",
+      "mode": "100644",
+      "size": 444
+    },
+    {
+      "path": "src/nautilus-network-directory.c",
+      "sha": "c1d1fb2e05864ea34eaaecc41553323ed2aa94b7",
+      "mode": "100644",
+      "size": 22063
+    },
+    {
+      "path": "src/nautilus-network-directory.h",
+      "sha": "8a395d5fb25d17a10d73453670310206717be225",
+      "mode": "100644",
+      "size": 551
+    },
+    {
+      "path": "src/nautilus-network-view.c",
+      "sha": "a9564ad2aa5d59451a84f0fb401cbc2d85b7cb94",
+      "mode": "100644",
+      "size": 13814
+    },
+    {
+      "path": "src/nautilus-network-view.h",
+      "sha": "6ae953ce8b2100b4c2df7af17fc14bd422795e3a",
+      "mode": "100644",
+      "size": 419
+    },
+    {
+      "path": "src/nautilus-new-folder-dialog.c",
+      "sha": "60da2377f9f76e9db94ec0d904d0a71f8beb99a0",
+      "mode": "100644",
+      "size": 3776
+    },
+    {
+      "path": "src/nautilus-new-folder-dialog.h",
+      "sha": "8171b7ffb6db5714fc03d26cb8d5e0de002b1ce6",
+      "mode": "100644",
+      "size": 1137
+    },
+    {
+      "path": "src/nautilus-operations-ui-manager.c",
+      "sha": "56033260975e9fe493ad0d1a4f4b13685704c27a",
+      "mode": "100644",
+      "size": 22367
+    },
+    {
+      "path": "src/nautilus-operations-ui-manager.h",
+      "sha": "d115ff7163873da255a5f19ae9385cf590fda20e",
+      "mode": "100644",
+      "size": 1021
+    },
+    {
+      "path": "src/nautilus-pathbar.c",
+      "sha": "b00704ced6b691a8899d800ec11d8b6e8a26ded5",
+      "mode": "100644",
+      "size": 44519
+    },
+    {
+      "path": "src/nautilus-pathbar.h",
+      "sha": "1052e4d2d57f9e54b3e52a0cefc50cd27a386d49",
+      "mode": "100644",
+      "size": 1508
+    },
+    {
+      "path": "src/nautilus-portal-request.c",
+      "sha": "4aba947705c336b822a6ce81d9072a578eedef60",
+      "mode": "100644",
+      "size": 2936
+    },
+    {
+      "path": "src/nautilus-portal-request.h",
+      "sha": "fb0bdfce1fe89aa11261e1d5a633cf1bb157fffd",
+      "mode": "100644",
+      "size": 1510
+    },
+    {
+      "path": "src/nautilus-portal.c",
+      "sha": "69c48873f2c2e4730c27f69685470d670fc405a8",
+      "mode": "100644",
+      "size": 24611
+    },
+    {
+      "path": "src/nautilus-portal.h",
+      "sha": "9be1408602fd1efb575850e2bb2f5259ff55a362",
+      "mode": "100644",
+      "size": 697
+    },
+    {
+      "path": "src/nautilus-preferences-dialog.c",
+      "sha": "8ff575cbd25fe0d34f8f6ff16a12ff74b7c4abfc",
+      "mode": "100644",
+      "size": 10331
+    },
+    {
+      "path": "src/nautilus-preferences-dialog.h",
+      "sha": "58731b75941d6ade55d65dca3cbc77949fce6b4d",
+      "mode": "100644",
+      "size": 1081
+    },
+    {
+      "path": "src/nautilus-previewer.c",
+      "sha": "8fbec73f43c84417770ff228501d02eff0bd08f6",
+      "mode": "100644",
+      "size": 16700
+    },
+    {
+      "path": "src/nautilus-previewer.h",
+      "sha": "8e12ece6fc4decac58e7025ddeaac3b60a7fcad2",
+      "mode": "100644",
+      "size": 1313
+    },
+    {
+      "path": "src/nautilus-program-choosing.c",
+      "sha": "544bf35833aabda956da5934fd1d29166afee98f",
+      "mode": "100644",
+      "size": 9774
+    },
+    {
+      "path": "src/nautilus-program-choosing.h",
+      "sha": "1f91535965c4f328f2f9a022f55a98a0155f617d",
+      "mode": "100644",
+      "size": 2927
+    },
+    {
+      "path": "src/nautilus-progress-indicator.c",
+      "sha": "b1317cabd46174692ede679ffbf47bbe1c7ceb20",
+      "mode": "100644",
+      "size": 19143
+    },
+    {
+      "path": "src/nautilus-progress-indicator.h",
+      "sha": "7fa2ea78bb99ec43d461f4aa559c7408b376b7f2",
+      "mode": "100644",
+      "size": 393
+    },
+    {
+      "path": "src/nautilus-progress-info-manager.c",
+      "sha": "b302b72c4652c81d6cfa201004a8059bb688264c",
+      "mode": "100644",
+      "size": 6778
+    },
+    {
+      "path": "src/nautilus-progress-info-manager.h",
+      "sha": "c2ca70a3a2ebd41fe00261da50f065a1d11d8b96",
+      "mode": "100644",
+      "size": 1915
+    },
+    {
+      "path": "src/nautilus-progress-info-widget.c",
+      "sha": "f313cbc4e63b9a328c1c177ffe3a7c7119012912",
+      "mode": "100644",
+      "size": 8049
+    },
+    {
+      "path": "src/nautilus-progress-info-widget.h",
+      "sha": "1bb579a5d75ed75392fd9c6220a9ed427c25954b",
+      "mode": "100644",
+      "size": 2167
+    },
+    {
+      "path": "src/nautilus-progress-info.c",
+      "sha": "7312c108dbf145f9df71e70e594018de41f5d012",
+      "mode": "100644",
+      "size": 20956
+    },
+    {
+      "path": "src/nautilus-progress-info.h",
+      "sha": "ac3f5f306c682ec0e5d9966d76756691ec274bfe",
+      "mode": "100644",
+      "size": 4330
+    },
+    {
+      "path": "src/nautilus-progress-paintable.c",
+      "sha": "7ca83f1049aebe8ce907a78f1ef0528f0df20ce0",
+      "mode": "100644",
+      "size": 10843
+    },
+    {
+      "path": "src/nautilus-progress-paintable.h",
+      "sha": "87b9cd26a827bb7b553d135fad48b9b5779058ee",
+      "mode": "100644",
+      "size": 1249
+    },
+    {
+      "path": "src/nautilus-progress-persistence-handler.c",
+      "sha": "5044808c647a70cbce82635ed46c8b0e9aa7cf23",
+      "mode": "100644",
+      "size": 12035
+    },
+    {
+      "path": "src/nautilus-progress-persistence-handler.h",
+      "sha": "032973e38236f58c052b0df2fa17043752b2005d",
+      "mode": "100644",
+      "size": 1408
+    },
+    {
+      "path": "src/nautilus-properties.c",
+      "sha": "203b77c9bd6d17bd1ac26eea712939a0797d265f",
+      "mode": "100644",
+      "size": 134752
+    },
+    {
+      "path": "src/nautilus-properties.h",
+      "sha": "8159cca5c62dba7aecb581d9eb9ea09a2ae704cf",
+      "mode": "100644",
+      "size": 1354
+    },
+    {
+      "path": "src/nautilus-query-editor.c",
+      "sha": "cc189ac4c1dda071111ec71d91fab2368950d0e8",
+      "mode": "100644",
+      "size": 30661
+    },
+    {
+      "path": "src/nautilus-query-editor.h",
+      "sha": "8f8cc4349ef1dec77a204a49d6851a3a2104a11a",
+      "mode": "100644",
+      "size": 2262
+    },
+    {
+      "path": "src/nautilus-query.c",
+      "sha": "d3d3d49606d0acafef1e09c5acdd3bb01562a4ff",
+      "mode": "100644",
+      "size": 13556
+    },
+    {
+      "path": "src/nautilus-query.h",
+      "sha": "5b776c9b949674c787dbf136798a7836289d4966",
+      "mode": "100644",
+      "size": 3225
+    },
+    {
+      "path": "src/nautilus-recent-servers.c",
+      "sha": "41f55405c0a0b07f57a5a5222e53019bce483d70",
+      "mode": "100644",
+      "size": 13285
+    },
+    {
+      "path": "src/nautilus-recent-servers.h",
+      "sha": "f42d980ec73c645caa6011aae74270bd82dd6296",
+      "mode": "100644",
+      "size": 896
+    },
+    {
+      "path": "src/nautilus-rename-file-popover.c",
+      "sha": "afd74f795751560ef5fb1bdd08c809cde58c75c9",
+      "mode": "100644",
+      "size": 10033
+    },
+    {
+      "path": "src/nautilus-rename-file-popover.h",
+      "sha": "abd9917c73e0a349eddff50948d035c2f8024b65",
+      "mode": "100644",
+      "size": 1123
+    },
+    {
+      "path": "src/nautilus-scheme.c",
+      "sha": "7dd8952697220e6a90018f2732e0e35968989d5f",
+      "mode": "100644",
+      "size": 582
+    },
+    {
+      "path": "src/nautilus-scheme.h",
+      "sha": "25ad495ddb3f5da96ecbe3abbb7fc5df90acb881",
+      "mode": "100644",
+      "size": 543
+    },
+    {
+      "path": "src/nautilus-search-directory-file.c",
+      "sha": "a6665e28060ea6d62f8c98f3d4e024e1e5d4c9bb",
+      "mode": "100644",
+      "size": 9577
+    },
+    {
+      "path": "src/nautilus-search-directory-file.h",
+      "sha": "05c0ec08da51729f808665595d4cff879073cbe7",
+      "mode": "100644",
+      "size": 1263
+    },
+    {
+      "path": "src/nautilus-search-directory.c",
+      "sha": "c7e4f2f4aedd2163f8e2f633cd8cde00ffab5e3b",
+      "mode": "100644",
+      "size": 27570
+    },
+    {
+      "path": "src/nautilus-search-directory.h",
+      "sha": "6d389528f580a16e47de90d0ac7811c9362e4fd6",
+      "mode": "100644",
+      "size": 1597
+    },
+    {
+      "path": "src/nautilus-search-engine-localsearch.c",
+      "sha": "5d82ed2048564da80888eb0a94e7402c0cc2e68d",
+      "mode": "100644",
+      "size": 17316
+    },
+    {
+      "path": "src/nautilus-search-engine-localsearch.h",
+      "sha": "f03099af33dbc268a6a051d32b3693cc53e09aef",
+      "mode": "100644",
+      "size": 1200
+    },
+    {
+      "path": "src/nautilus-search-engine-model.c",
+      "sha": "090409215045fe2b533a11c42e193ac727b657d7",
+      "mode": "100644",
+      "size": 7787
+    },
+    {
+      "path": "src/nautilus-search-engine-model.h",
+      "sha": "4f75ad8b11ad323c779fc2fc53e9a4266d4f69e3",
+      "mode": "100644",
+      "size": 1159
+    },
+    {
+      "path": "src/nautilus-search-engine-recent.c",
+      "sha": "43f0bd71471b24cf08329f2f64b0868c73437d7f",
+      "mode": "100644",
+      "size": 9491
+    },
+    {
+      "path": "src/nautilus-search-engine-recent.h",
+      "sha": "7ad3eb74470ee1ea5fc627d074ecbdc96e0fb8f7",
+      "mode": "100644",
+      "size": 1195
+    },
+    {
+      "path": "src/nautilus-search-engine-simple.c",
+      "sha": "7c88e7e8a4475043c4d8d9ba5a065f8a7fe95340",
+      "mode": "100644",
+      "size": 8064
+    },
+    {
+      "path": "src/nautilus-search-engine-simple.h",
+      "sha": "2c20492d41e0fb7d55267b19c46c1f177295ea4b",
+      "mode": "100644",
+      "size": 1189
+    },
+    {
+      "path": "src/nautilus-search-engine.c",
+      "sha": "9fbe17adfa96a8a0a4c3bf11126c11db52358243",
+      "mode": "100644",
+      "size": 11118
+    },
+    {
+      "path": "src/nautilus-search-engine.h",
+      "sha": "cd36806f2cd396a80e2a23b82484d22668b34e69",
+      "mode": "100644",
+      "size": 1658
+    },
+    {
+      "path": "src/nautilus-search-hit.c",
+      "sha": "70739d3fbf8397552bbab33272a8ca5ffbe3df07",
+      "mode": "100644",
+      "size": 11827
+    },
+    {
+      "path": "src/nautilus-search-hit.h",
+      "sha": "72f20ea2953a4bea4d88d0b3c20764c624299f54",
+      "mode": "100644",
+      "size": 2312
+    },
+    {
+      "path": "src/nautilus-search-popover.c",
+      "sha": "4e41467398c167cac62195d22af665149488f01d",
+      "mode": "100644",
+      "size": 29857
+    },
+    {
+      "path": "src/nautilus-search-popover.h",
+      "sha": "33ffc60fdb19152113884d9800e988de5b8d471d",
+      "mode": "100644",
+      "size": 1947
+    },
+    {
+      "path": "src/nautilus-search-provider.c",
+      "sha": "9faa175540825f1f6209c54ea4cb418cee8f3e56",
+      "mode": "100644",
+      "size": 11077
+    },
+    {
+      "path": "src/nautilus-search-provider.h",
+      "sha": "789240ead5e083681b69d76db778fbb6ff6461c9",
+      "mode": "100644",
+      "size": 2361
+    },
+    {
+      "path": "src/nautilus-shell-search-provider.c",
+      "sha": "428b103e7f0312803679e7a6d03c43d2808689d6",
+      "mode": "100644",
+      "size": 24799
+    },
+    {
+      "path": "src/nautilus-shell-search-provider.h",
+      "sha": "2d66bd3f2a83183b5a0d917fd7fb63c1133aa6e0",
+      "mode": "100644",
+      "size": 1542
+    },
+    {
+      "path": "src/nautilus-shortcut-manager.c",
+      "sha": "f5cd8970942e83034b1772b51a22cd6d918dbeb6",
+      "mode": "100644",
+      "size": 1470
+    },
+    {
+      "path": "src/nautilus-shortcut-manager.h",
+      "sha": "9dbf36a0d6f8d05beb84b59e89a223f152e5a958",
+      "mode": "100644",
+      "size": 439
+    },
+    {
+      "path": "src/nautilus-sidebar-row.c",
+      "sha": "2b4f47c234a534398fc81312d42c5da9d83b6761",
+      "mode": "100644",
+      "size": 24496
+    },
+    {
+      "path": "src/nautilus-sidebar-row.h",
+      "sha": "f71277e7c00c405fdea03a4742be124da189d6ff",
+      "mode": "100644",
+      "size": 1396
+    },
+    {
+      "path": "src/nautilus-sidebar.c",
+      "sha": "2938fe2f682edf7eaacc08bb7e2633c6ab1c31e9",
+      "mode": "100644",
+      "size": 139915
+    },
+    {
+      "path": "src/nautilus-sidebar.h",
+      "sha": "112d96a0ea5d315c90914e06fe9693d2172aed85",
+      "mode": "100644",
+      "size": 1778
+    },
+    {
+      "path": "src/nautilus-signaller.c",
+      "sha": "2e6f9a19733a43e6a32c4adb9761856407c531aa",
+      "mode": "100644",
+      "size": 2631
+    },
+    {
+      "path": "src/nautilus-signaller.h",
+      "sha": "878076ff0e5b7f965cafc52e2da9c8b3be7da728",
+      "mode": "100644",
+      "size": 1484
+    },
+    {
+      "path": "src/nautilus-star-cell.c",
+      "sha": "d0f703cb8b65219856fbcf6b95f56e4fbdebc7b5",
+      "mode": "100644",
+      "size": 6089
+    },
+    {
+      "path": "src/nautilus-star-cell.h",
+      "sha": "415a745143fc1ad723e36d599133af3d8ec482b9",
+      "mode": "100644",
+      "size": 426
+    },
+    {
+      "path": "src/nautilus-starred-directory.c",
+      "sha": "036779b051e229986666ebb963f18af6686d7906",
+      "mode": "100644",
+      "size": 15654
+    },
+    {
+      "path": "src/nautilus-starred-directory.h",
+      "sha": "bf72e2f2b7208b9bf82728af08b1579eeafe48b5",
+      "mode": "100644",
+      "size": 1195
+    },
+    {
+      "path": "src/nautilus-tag-manager.c",
+      "sha": "940f6384300007932cffe9453497b5d673316c35",
+      "mode": "100644",
+      "size": 27003
+    },
+    {
+      "path": "src/nautilus-tag-manager.h",
+      "sha": "bfefa176ebdca0524913977a4df76a1cd711c9fb",
+      "mode": "100644",
+      "size": 3758
+    },
+    {
+      "path": "src/nautilus-thumbnails.c",
+      "sha": "dee7e963da8592f76a74cbc0332fae9789bd61a9",
+      "mode": "100644",
+      "size": 23636
+    },
+    {
+      "path": "src/nautilus-thumbnails.h",
+      "sha": "9d9d86e83c288d9f86fa56a9b27216818a937d8e",
+      "mode": "100644",
+      "size": 2009
+    },
+    {
+      "path": "src/nautilus-toolbar.c",
+      "sha": "26edc8ccfc31f61108856ce25fe8ca7861c7cbdf",
+      "mode": "100644",
+      "size": 22063
+    },
+    {
+      "path": "src/nautilus-toolbar.h",
+      "sha": "129eabcdd58b72e09cacb3990013e0f92ce15b95",
+      "mode": "100644",
+      "size": 1270
+    },
+    {
+      "path": "src/nautilus-trash-monitor.c",
+      "sha": "903283f1ce9c508114b5b13569bbe67685f013ad",
+      "mode": "100644",
+      "size": 6999
+    },
+    {
+      "path": "src/nautilus-trash-monitor.h",
+      "sha": "6ddee06a8a255a756c4024bfc8411389a7851b40",
+      "mode": "100644",
+      "size": 1316
+    },
+    {
+      "path": "src/nautilus-types.h",
+      "sha": "e358f56efa283d39035f2375cac4a992595dce68",
+      "mode": "100644",
+      "size": 3008
+    },
+    {
+      "path": "src/nautilus-ui-utilities.c",
+      "sha": "34211d9e33ca8050e47ee793299e485731129e0b",
+      "mode": "100644",
+      "size": 34802
+    },
+    {
+      "path": "src/nautilus-ui-utilities.h",
+      "sha": "58c7c77d37b09d736f781ab3bd05bc60042d25f4",
+      "mode": "100644",
+      "size": 5221
+    },
+    {
+      "path": "src/nautilus-undo-private.h",
+      "sha": "4ae03ab34f380fa5181a445b86a67aaa1bd04a22",
+      "mode": "100644",
+      "size": 834
+    },
+    {
+      "path": "src/nautilus-vfs-directory.c",
+      "sha": "16a220a6b92589b948e6c1a3b327e4c7942d523b",
+      "mode": "100644",
+      "size": 3763
+    },
+    {
+      "path": "src/nautilus-vfs-directory.h",
+      "sha": "aa8e09ad53de2f2f0dcf584ed52e73720d7d3c75",
+      "mode": "100644",
+      "size": 1885
+    },
+    {
+      "path": "src/nautilus-vfs-file.c",
+      "sha": "a3128726ed4fee6cbdd4670d898300cf1c7f5f2e",
+      "mode": "100644",
+      "size": 17682
+    },
+    {
+      "path": "src/nautilus-vfs-file.h",
+      "sha": "751e0591bd19188ae38b2fd204e075ae9fb42f59",
+      "mode": "100644",
+      "size": 1755
+    },
+    {
+      "path": "src/nautilus-view-cell.c",
+      "sha": "146a9aa1d0b487fd235afe68131743c2d5fb366b",
+      "mode": "100644",
+      "size": 6431
+    },
+    {
+      "path": "src/nautilus-view-cell.h",
+      "sha": "52f04aead1510c6eef510bd6dd9fa6e4a0bc2d4b",
+      "mode": "100644",
+      "size": 772
+    },
+    {
+      "path": "src/nautilus-view-controls.c",
+      "sha": "7464ab95ed09817585d107b822a7700f89e24137",
+      "mode": "100644",
+      "size": 8586
+    },
+    {
+      "path": "src/nautilus-view-controls.h",
+      "sha": "8ec21e84b9f52b08fb2021f1f1b09f01c9f25c74",
+      "mode": "100644",
+      "size": 397
+    },
+    {
+      "path": "src/nautilus-view-info.h",
+      "sha": "08dd77fb6158abcbe9074f7d1fa028dd712792fd",
+      "mode": "100644",
+      "size": 565
+    },
+    {
+      "path": "src/nautilus-view-item-filter.c",
+      "sha": "ba566ff9e6f3a39f103f70689b48b3f947e4eaf4",
+      "mode": "100644",
+      "size": 4497
+    },
+    {
+      "path": "src/nautilus-view-item-filter.h",
+      "sha": "0f7ec788e70e7171ca8a4a24d35021a46011ce3b",
+      "mode": "100644",
+      "size": 579
+    },
+    {
+      "path": "src/nautilus-view-item.c",
+      "sha": "122dd1f61f71dc26e98835092a7389b567c8aa1f",
+      "mode": "100644",
+      "size": 7205
+    },
+    {
+      "path": "src/nautilus-view-item.h",
+      "sha": "be9fd5f32eff46b937aaff17a7c3dc7c5038195d",
+      "mode": "100644",
+      "size": 1408
+    },
+    {
+      "path": "src/nautilus-view-model.c",
+      "sha": "98f8f4bf04550f668366e60ecfd3a5d7a636f6f2",
+      "mode": "100644",
+      "size": 23421
+    },
+    {
+      "path": "src/nautilus-view-model.h",
+      "sha": "010b8adf82fbfebb14685e8b211f982970a1c7f1",
+      "mode": "100644",
+      "size": 2290
+    },
+    {
+      "path": "src/nautilus-window-slot.c",
+      "sha": "5aebb00b35efbaae3177307038010cc3175fcfaf",
+      "mode": "100644",
+      "size": 102176
+    },
+    {
+      "path": "src/nautilus-window-slot.h",
+      "sha": "934dd55b24bce3869b11baf5bd4696a3bdeb34ad",
+      "mode": "100644",
+      "size": 4929
+    },
+    {
+      "path": "src/nautilus-window.c",
+      "sha": "12d88f31d2bd24a22c5d8f2d7fd7eb182bc49a8e",
+      "mode": "100644",
+      "size": 58863
+    },
+    {
+      "path": "src/nautilus-window.h",
+      "sha": "113ce50716e7309a361cfbd2981813a1402e3da4",
+      "mode": "100644",
+      "size": 3032
+    },
+    {
+      "path": "src/nautilus-x-content-bar.c",
+      "sha": "914bb3e2ba492510700fc6ee117d885437427c64",
+      "mode": "100644",
+      "size": 9490
+    },
+    {
+      "path": "src/nautilus-x-content-bar.h",
+      "sha": "5d83e0485b3b8fc34689c83fb3d59709b3878db4",
+      "mode": "100644",
+      "size": 1278
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/arrow-next-symbolic-rtl.svg",
+      "sha": "c6729f07cdbb25350abac7cafbd5cb536855bffb",
+      "mode": "100644",
+      "size": 715
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/arrow-next-symbolic.svg",
+      "sha": "6b3218bbd9f6d1d7c379b1a84c5fa9597b9c3a63",
+      "mode": "100644",
+      "size": 702
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/cancel-operation-symbolic.svg",
+      "sha": "a92918c0d06133a9aed66eb95a0f43cce4978908",
+      "mode": "100644",
+      "size": 822
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/cut-large-symbolic.svg",
+      "sha": "1a5c5f791c8a2fec0699a7a60cf92c93143e97be",
+      "mode": "100644",
+      "size": 1617
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/cut-symbolic.svg",
+      "sha": "5bb143ddb7f96e1a624396599e5bf9e19b9bcb4b",
+      "mode": "100644",
+      "size": 2932
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/emblem-not-accessible-symbolic.svg",
+      "sha": "25b48de67ddfbbd5eb8c7dfdd40c6d5e9f5b8f9e",
+      "mode": "100644",
+      "size": 1042
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/emblem-readonly-symbolic.svg",
+      "sha": "2833107b3a146240e68c442ff00fadbdb81797dc",
+      "mode": "100644",
+      "size": 825
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/emblem-symbolic-link-symbolic.svg",
+      "sha": "ddd19bce11550e2f837861a97bcd7adaa15feec5",
+      "mode": "100644",
+      "size": 1152
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/external-link-symbolic.svg",
+      "sha": "4410db45b364531a7a110e0a44708539f9b294ab",
+      "mode": "100644",
+      "size": 1306
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/file-operation-cancelled-symbolic.svg",
+      "sha": "0a68ce552f566c3b2e52257bf7486ee801e715ad",
+      "mode": "100644",
+      "size": 822
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/file-operation-finished-symbolic.svg",
+      "sha": "7a9551fadca1f015f4f628309c10dab2f4377892",
+      "mode": "100644",
+      "size": 743
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/funnel-outline-symbolic.svg",
+      "sha": "70d57e9ce015e52ebf373c17b4ef66a06054ddae",
+      "mode": "100644",
+      "size": 2408
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/image-print-symbolic.svg",
+      "sha": "7a70ff2ce8947bb44c3315cc17b9664e48d9e319",
+      "mode": "100644",
+      "size": 1084
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/info-outline-symbolic.svg",
+      "sha": "edca3e1fefea7d1cf643fe8d06023f8092412cb8",
+      "mode": "100644",
+      "size": 819
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/nautilus-file-chooser-options-symbolic.svg",
+      "sha": "ed70a16e832a3c79df392cdccf31ec8a95aa5d2d",
+      "mode": "100644",
+      "size": 2676
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/nautilus-folder-search-symbolic.svg",
+      "sha": "2794990a78eb13fdbf0cf77bb69a19d6f2faff13",
+      "mode": "100644",
+      "size": 1288
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/nautilus-search-filters-symbolic.svg",
+      "sha": "ed70a16e832a3c79df392cdccf31ec8a95aa5d2d",
+      "mode": "100644",
+      "size": 2676
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/network-computer-symbolic.svg",
+      "sha": "33c32de332b425436210c18dc8b698b3fdc221c8",
+      "mode": "100644",
+      "size": 1408
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/paper-symbolic.svg",
+      "sha": "d24c71866ba03f506d70ba2dc83bb96622b3be24",
+      "mode": "100644",
+      "size": 660
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/quotation-symbolic.svg",
+      "sha": "cc92cdd3c662a33207cbe3add587606f3d9291a5",
+      "mode": "100644",
+      "size": 779
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/remove-custom-icon-symbolic.svg",
+      "sha": "83ce1ce2a84ab77f3388cf9a5269864806731c5e",
+      "mode": "100644",
+      "size": 3119
+    },
+    {
+      "path": "src/resources/icons/scalable/actions/rich-text-symbolic.svg",
+      "sha": "57c71843894a64cbedf31b9a5b6b3c2fd2de43c7",
+      "mode": "100644",
+      "size": 968
+    },
+    {
+      "path": "src/resources/image/checkerboard.png",
+      "sha": "3e43acd936f31fd537f7a06368c39538aed0a623",
+      "mode": "100644",
+      "size": 184
+    },
+    {
+      "path": "src/resources/image/filmholes.png",
+      "sha": "84b7e1e1d8fab1a5fdc0fdfc8c7f63184e4b49b3",
+      "mode": "100644",
+      "size": 173
+    },
+    {
+      "path": "src/resources/image/text-x-preview.svg",
+      "sha": "283f4cd2af8faf6a6fbe07ce86722b92e17ec6fc",
+      "mode": "100644",
+      "size": 465
+    },
+    {
+      "path": "src/resources/menu/nautilus-files-view-context-menus.ui",
+      "sha": "71826837f9d736e15e3b468673d0568769eb863a",
+      "mode": "100644",
+      "size": 12435
+    },
+    {
+      "path": "src/resources/menu/nautilus-pathbar-context-menu.ui",
+      "sha": "b6edcebd514028178229faa6433cac7cb625c4e1",
+      "mode": "100644",
+      "size": 4808
+    },
+    {
+      "path": "src/resources/menu/nautilus-toolbar-view-menu.ui",
+      "sha": "ffdd3ac077b5059144e056ec4805d114ff85391a",
+      "mode": "100644",
+      "size": 3093
+    },
+    {
+      "path": "src/resources/meson.build",
+      "sha": "b0a4c17d388b2edd71a899b394a1d96d9f04cba3",
+      "mode": "100644",
+      "size": 549
+    },
+    {
+      "path": "src/resources/nautilus.gresource.xml.in",
+      "sha": "1e52a1e25d950506a823596138d1ddd396e55ac0",
+      "mode": "100644",
+      "size": 5537
+    },
+    {
+      "path": "src/resources/style.css",
+      "sha": "abf2b9b5fe7bf121c313dd6725e8abc040ab3ccc",
+      "mode": "100644",
+      "size": 9829
+    },
+    {
+      "path": "src/resources/ui/meson.build",
+      "sha": "310a3d90cf8a47c9079cbf571388c421f1cc4fa0",
+      "mode": "100644",
+      "size": 1509
+    },
+    {
+      "path": "src/resources/ui/nautilus-app-chooser-widget.blp",
+      "sha": "abcbe58c737677a6faf61170e205ba73dded8abb",
+      "mode": "100644",
+      "size": 1101
+    },
+    {
+      "path": "src/resources/ui/nautilus-app-chooser.blp",
+      "sha": "f55bd3ac254e63626adb6022b36151a42a713eb2",
+      "mode": "100644",
+      "size": 1667
+    },
+    {
+      "path": "src/resources/ui/nautilus-batch-rename-dialog.blp",
+      "sha": "578f27a9ec1747094c0e03f628fd9429cc171b6f",
+      "mode": "100644",
+      "size": 11066
+    },
+    {
+      "path": "src/resources/ui/nautilus-column-chooser.blp",
+      "sha": "12aeba0bd1100432c19d28f5b034f65d0a5da4be",
+      "mode": "100644",
+      "size": 1281
+    },
+    {
+      "path": "src/resources/ui/nautilus-compress-dialog.blp",
+      "sha": "5d91a06bf850a6601dbced1597f3b0dc11dadba0",
+      "mode": "100644",
+      "size": 2787
+    },
+    {
+      "path": "src/resources/ui/nautilus-date-entry-row.blp",
+      "sha": "54d715933bc11bb54929979db2eed2e7b9fea081",
+      "mode": "100644",
+      "size": 513
+    },
+    {
+      "path": "src/resources/ui/nautilus-date-range-dialog.blp",
+      "sha": "b39370cf5c21dbc377e4d1e9c706a6054007b279",
+      "mode": "100644",
+      "size": 2128
+    },
+    {
+      "path": "src/resources/ui/nautilus-file-chooser.blp",
+      "sha": "1b45d91e716ae3313d791ddf8c0be63c9bbe996c",
+      "mode": "100644",
+      "size": 9368
+    },
+    {
+      "path": "src/resources/ui/nautilus-file-conflict-dialog.blp",
+      "sha": "5771c1cc94923d58f8168da0fc39cecb42b02a4e",
+      "mode": "100644",
+      "size": 3267
+    },
+    {
+      "path": "src/resources/ui/nautilus-file-properties-change-permissions.blp",
+      "sha": "2c42b161a46cb4f24cdd4937cf6a004beafd61c7",
+      "mode": "100644",
+      "size": 1663
+    },
+    {
+      "path": "src/resources/ui/nautilus-files-view-select-items.blp",
+      "sha": "354ca2912f6c80d21ae27f7269efd22b0fa72553",
+      "mode": "100644",
+      "size": 1270
+    },
+    {
+      "path": "src/resources/ui/nautilus-files-view.blp",
+      "sha": "ab89ab7e67524a622a78655688f8a9ceb935ac8a",
+      "mode": "100644",
+      "size": 292
+    },
+    {
+      "path": "src/resources/ui/nautilus-grid-cell.blp",
+      "sha": "244b1a5bc02d082ca917fe3b7a415cb9b417e1ab",
+      "mode": "100644",
+      "size": 748
+    },
+    {
+      "path": "src/resources/ui/nautilus-grid-view-captions-dialog.blp",
+      "sha": "f4ea7da79f7d72d0b27d110e41a5d2e2722195c3",
+      "mode": "100644",
+      "size": 1275
+    },
+    {
+      "path": "src/resources/ui/nautilus-history-controls.blp",
+      "sha": "f865151aba540cee1fafc3a0bdf61ac829f85f26",
+      "mode": "100644",
+      "size": 488
+    },
+    {
+      "path": "src/resources/ui/nautilus-name-cell.blp",
+      "sha": "b1163b68133d20e467035a8b45add01b9a8ec1dd",
+      "mode": "100644",
+      "size": 2549
+    },
+    {
+      "path": "src/resources/ui/nautilus-network-address-bar.blp",
+      "sha": "b5a083686e84770fd9075a62c49849915090a7d9",
+      "mode": "100644",
+      "size": 2083
+    },
+    {
+      "path": "src/resources/ui/nautilus-network-cell.blp",
+      "sha": "f2cc43ca00c7db8b30754fb4c86a62c7dea96f71",
+      "mode": "100644",
+      "size": 1275
+    },
+    {
+      "path": "src/resources/ui/nautilus-new-folder-dialog.blp",
+      "sha": "4143ac0c582ae7fa7af713b248b1f3639af954a6",
+      "mode": "100644",
+      "size": 1504
+    },
+    {
+      "path": "src/resources/ui/nautilus-operations-ui-manager-request-passphrase.blp",
+      "sha": "ed975cdec3a8f15d8b71a83fa9dcb8ec6ffe0cd8",
+      "mode": "100644",
+      "size": 395
+    },
+    {
+      "path": "src/resources/ui/nautilus-preferences-dialog.blp",
+      "sha": "fa03d206a0cd7b7abe5700ed7edde320b6626714",
+      "mode": "100644",
+      "size": 2958
+    },
+    {
+      "path": "src/resources/ui/nautilus-progress-indicator.blp",
+      "sha": "7ca12af89df25fff8af07036e0412dbf6594dce3",
+      "mode": "100644",
+      "size": 1546
+    },
+    {
+      "path": "src/resources/ui/nautilus-progress-info-widget.blp",
+      "sha": "f8c2b39ebc80bd9a193063aac7677f41b850efea",
+      "mode": "100644",
+      "size": 1038
+    },
+    {
+      "path": "src/resources/ui/nautilus-properties-widget.blp",
+      "sha": "b3440632148cd831b3f648aaadd5f1177e2e2c9d",
+      "mode": "100644",
+      "size": 20884
+    },
+    {
+      "path": "src/resources/ui/nautilus-properties-window.blp",
+      "sha": "30fc9b3c956832f1f000e817477ba822d4a80f4a",
+      "mode": "100644",
+      "size": 262
+    },
+    {
+      "path": "src/resources/ui/nautilus-rename-file-popover.blp",
+      "sha": "5281488e7143c04a9e6efe4f9b47deff539c894a",
+      "mode": "100644",
+      "size": 1244
+    },
+    {
+      "path": "src/resources/ui/nautilus-search-popover.blp",
+      "sha": "5946dcba406209701fe350b75eade45d48bed978",
+      "mode": "100644",
+      "size": 8029
+    },
+    {
+      "path": "src/resources/ui/nautilus-search-types-dialog.blp",
+      "sha": "aafd947a31842123f66e0281020e5297fab8fe22",
+      "mode": "100644",
+      "size": 3149
+    },
+    {
+      "path": "src/resources/ui/nautilus-sidebar-row.blp",
+      "sha": "e9ffc0e3437d8c805124fd60674a42db6afcaa82",
+      "mode": "100644",
+      "size": 1110
+    },
+    {
+      "path": "src/resources/ui/nautilus-toolbar.blp",
+      "sha": "b3bca8ee90da1281a286725bcd47bc2714cdd681",
+      "mode": "100644",
+      "size": 2533
+    },
+    {
+      "path": "src/resources/ui/nautilus-view-controls.blp",
+      "sha": "a5e3ca9218d18125c8048e5403de4ee24e07cf5a",
+      "mode": "100644",
+      "size": 1902
+    },
+    {
+      "path": "src/resources/ui/nautilus-window.blp",
+      "sha": "a955814c220d094087f8e9ece916646a6a39ba88",
+      "mode": "100644",
+      "size": 5938
+    },
+    {
+      "path": "src/resources/ui/shortcuts-dialog.blp",
+      "sha": "5a93df6a9d8e9eaae7fa87533e1777ae8310210f",
+      "mode": "100644",
+      "size": 8713
+    },
+    {
+      "path": "subprojects/libgxdp.wrap",
+      "sha": "593f0ae18a040b683a022db5e71982fb32298b6f",
+      "mode": "100644",
+      "size": 159
+    },
+    {
+      "path": "test/display/meson.build",
+      "sha": "a2919946c7999352631a12ab5d3fd9238589b3a9",
+      "mode": "100644",
+      "size": 1287
+    },
+    {
+      "path": "test/display/test-file-operations-create.c",
+      "sha": "c14a68fe22309c9b12ce0f881049079e7aac5480",
+      "mode": "100644",
+      "size": 11970
+    },
+    {
+      "path": "test/display/test-files-view.c",
+      "sha": "789b88c5889d9fe7ae3bf9eb6811a9b5aa826c37",
+      "mode": "100644",
+      "size": 53271
+    },
+    {
+      "path": "test/display/test-icon-info.c",
+      "sha": "c11f215709ee3e8c82aea36597a7bf5ccb87942f",
+      "mode": "100644",
+      "size": 2329
+    },
+    {
+      "path": "test/display/test-image.c",
+      "sha": "515c036bc00c7acdd79cae260c60c9a82ca7a9ff",
+      "mode": "100644",
+      "size": 15719
+    },
+    {
+      "path": "test/display/test-nautilus-directory-async.c",
+      "sha": "d27d65c428e6d367f723da6adcc761c3aa5826bc",
+      "mode": "100644",
+      "size": 2372
+    },
+    {
+      "path": "test/display/test-portal-file-chooser.c",
+      "sha": "3ed230509e0108983496e13fa35dad507baa0b53",
+      "mode": "100644",
+      "size": 13643
+    },
+    {
+      "path": "test/display/test-properties.c",
+      "sha": "2e7c975753b59ac9a47746af2071c2a6423d9593",
+      "mode": "100644",
+      "size": 7965
+    },
+    {
+      "path": "test/display/test-sidebar.c",
+      "sha": "ec436d3768c06bcd6ad88dedb202b1898df39c5f",
+      "mode": "100644",
+      "size": 1438
+    },
+    {
+      "path": "test/display/test-thumbnails.c",
+      "sha": "e859350e254ad20d0285d981c2498bd8fcad5bd1",
+      "mode": "100644",
+      "size": 21650
+    },
+    {
+      "path": "test/displayless/meson.build",
+      "sha": "6129173971383d9a6eee2f5662d5b7baaa193040",
+      "mode": "100644",
+      "size": 1679
+    },
+    {
+      "path": "test/displayless/test-bookmarks.c",
+      "sha": "22eff275d28851cb786921f0d9420e732e283989",
+      "mode": "100644",
+      "size": 11789
+    },
+    {
+      "path": "test/displayless/test-directory.c",
+      "sha": "a491d907d04528ea73a0c40b027c936bd1594833",
+      "mode": "100644",
+      "size": 4433
+    },
+    {
+      "path": "test/displayless/test-file-metadata.c",
+      "sha": "13ddc85dab7cfed6fc3a798c2fc53ba470abdcb0",
+      "mode": "100644",
+      "size": 1703
+    },
+    {
+      "path": "test/displayless/test-file-operations-archive.c",
+      "sha": "1f4eb6e47a2548f153e31ed4f6729b56188ef5c3",
+      "mode": "100644",
+      "size": 28271
+    },
+    {
+      "path": "test/displayless/test-file-operations-copy-files.c",
+      "sha": "e4788c142cc97d434c5317103e57428fa23cac11",
+      "mode": "100644",
+      "size": 25164
+    },
+    {
+      "path": "test/displayless/test-file-operations-link.c",
+      "sha": "5b6f454998caf7c9bc7f589cf105e42ddc9989e1",
+      "mode": "100644",
+      "size": 8226
+    },
+    {
+      "path": "test/displayless/test-file-operations-move-files.c",
+      "sha": "fa10f584cd196a62859ee6d79edfa2e88a5cc6f6",
+      "mode": "100644",
+      "size": 21486
+    },
+    {
+      "path": "test/displayless/test-file-operations-rename.c",
+      "sha": "4ea18f80db9ad6ebacf9fdfcb07365b7a313cac9",
+      "mode": "100644",
+      "size": 5711
+    },
+    {
+      "path": "test/displayless/test-file-operations-trash-or-delete.c",
+      "sha": "51ae78412d0a424af4e4064e70a14262b47e6cb4",
+      "mode": "100644",
+      "size": 14947
+    },
+    {
+      "path": "test/displayless/test-file-utilities.c",
+      "sha": "19170b295e1b2906048fb0cc00b53e1e33c76030",
+      "mode": "100644",
+      "size": 6556
+    },
+    {
+      "path": "test/displayless/test-file.c",
+      "sha": "26fd625f3e24b6057d8da64972f6d9a6a3df6f44",
+      "mode": "100644",
+      "size": 17414
+    },
+    {
+      "path": "test/displayless/test-filename-common-prefix.c",
+      "sha": "9104e0fae92d9d211fde68cd0d613e69e9456d28",
+      "mode": "100644",
+      "size": 4307
+    },
+    {
+      "path": "test/displayless/test-filename-utilities.c",
+      "sha": "36c0d465ed5d31d052aa553c8f9082502a37ba5b",
+      "mode": "100644",
+      "size": 7247
+    },
+    {
+      "path": "test/displayless/test-nautilus-search-engine-localsearch.c",
+      "sha": "38d8f7020295b4c925091a6131ad1fb98c5b1a5c",
+      "mode": "100644",
+      "size": 5779
+    },
+    {
+      "path": "test/displayless/test-nautilus-search-engine-model.c",
+      "sha": "43631c414ca8d57a20e8538771eae5e0972c5d35",
+      "mode": "100644",
+      "size": 1982
+    },
+    {
+      "path": "test/displayless/test-nautilus-search-engine-simple.c",
+      "sha": "3b2b7de2d2eb24916e9fa93d407240e91b9e57a0",
+      "mode": "100644",
+      "size": 2023
+    },
+    {
+      "path": "test/displayless/test-nautilus-search-engine.c",
+      "sha": "0e0b6db3f5cb5b73045223ad65d43b0aa979d433",
+      "mode": "100644",
+      "size": 2021
+    },
+    {
+      "path": "test/displayless/test-ui-utilities.c",
+      "sha": "062081a24f1d0434e3f9a1fd745ed5e08ff7e0ff",
+      "mode": "100644",
+      "size": 797
+    },
+    {
+      "path": "test/meson.build",
+      "sha": "e1abddb1bbbe4d1fc4c98031559fe632d73cfe17",
+      "mode": "100644",
+      "size": 733
+    },
+    {
+      "path": "test/scripts/file-torture.py",
+      "sha": "194eee1bad0c357dd7f695dc816e69a3df77d3cd",
+      "mode": "100644",
+      "size": 6427
+    },
+    {
+      "path": "test/test-utilities.c",
+      "sha": "f3c7c829b2c8b53f274ec9323d489fe0040483bf",
+      "mode": "100644",
+      "size": 20259
+    },
+    {
+      "path": "test/test-utilities.h",
+      "sha": "40e0dfde9c6293e815c7ef30c4b20c0a2c314b1c",
+      "mode": "100644",
+      "size": 2913
+    },
+    {
+      "path": "test/util/meson.build",
+      "sha": "3ff3b5ccdbd08bf9fbb46b48de7522fbfb033d17",
+      "mode": "100644",
+      "size": 362
+    }
+  ],
+  "tree": "1e3295f38644947223c54c4df55aed07494c8cc3"
+}

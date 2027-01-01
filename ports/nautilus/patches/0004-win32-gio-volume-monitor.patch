@@ -1,0 +1,131 @@
+diff --git a/meson.build b/meson.build
+index b53b0ec..7d4321c 100644
+--- a/meson.build
++++ b/meson.build
+@@ -111,7 +111,12 @@ subproject('libgxdp',
+ )
+ 
+ gio = dependency('gio-2.0', version: glib_ver)
+-gio_unix = dependency('gio-unix-2.0', version: glib_ver)
++if host_machine.system() == 'windows'
++  # Native Windows uses GVolumeMonitor and has no GLib Unix signal sources.
++  gio_unix = declare_dependency()
++else
++  gio_unix = dependency('gio-unix-2.0', version: glib_ver)
++endif
+ glib = dependency('glib-2.0', version: glib_ver)
+ glycin = dependency('glycin-2', version: '>= 2')
+ glycin_gtk4 = dependency('glycin-gtk4-2', version: '>= 2')
+diff --git a/src/nautilus-application.c b/src/nautilus-application.c
+index 1fafd95..46dd13d 100644
+--- a/src/nautilus-application.c
++++ b/src/nautilus-application.c
+@@ -31,8 +31,10 @@
+ #include <fcntl.h>
+ #include <gdk/gdk.h>
+ #include <gio/gio.h>
++#ifndef G_OS_WIN32
+ #include <gio/gunixmounts.h>
+ #include <glib-unix.h>
++#endif
+ #include <glib/gi18n.h>
+ #include <glib/gstdio.h>
+ #include <gtk/gtk.h>
+@@ -91,7 +93,11 @@ struct _NautilusApplication
+ 
+     NautilusTagManager *tag_manager;
+ 
++#ifdef G_OS_WIN32
++    GVolumeMonitor *mount_monitor;
++#else
+     GUnixMountMonitor *mount_monitor;
++#endif
+ 
+     NautilusDBusLauncher *dbus_launcher;
+ 
+@@ -669,6 +675,7 @@ action_kill (GSimpleAction *action,
+     g_application_quit (G_APPLICATION (application));
+ }
+ 
++#ifndef G_OS_WIN32
+ static gboolean
+ on_sigint (gpointer user_data)
+ {
+@@ -676,6 +683,7 @@ on_sigint (gpointer user_data)
+ 
+     return G_SOURCE_REMOVE;
+ }
++#endif
+ 
+ static void
+ action_quit (GSimpleAction *action,
+@@ -913,7 +921,11 @@ nautilus_application_init (NautilusApplication *self)
+     /* Retain a mount monitor so GIO's caching works. This helps to speed
+      * up various filesystem queries, e.g. those determining whether to
+      * recurse during searches. */
++#ifdef G_OS_WIN32
++    self->mount_monitor = g_volume_monitor_get ();
++#else
+     self->mount_monitor = g_unix_mount_monitor_get ();
++#endif
+ 
+     self->dbus_launcher = nautilus_dbus_launcher_new ();
+ 
+@@ -1088,8 +1100,10 @@ nautilus_application_startup (GApplication *app)
+     /* initialize data preference watchers */
+     nautilus_date_setup_preferences ();
+ 
++#ifndef G_OS_WIN32
+     /* Do this before module_setup, so they don't interfere with SIGINT */
+     g_unix_signal_add (SIGINT, on_sigint, self);
++#endif
+ 
+     /* initialize nautilus modules */
+     nautilus_module_setup ();
+diff --git a/src/nautilus-program-choosing.c b/src/nautilus-program-choosing.c
+index 544bf35..04541ca 100644
+--- a/src/nautilus-program-choosing.c
++++ b/src/nautilus-program-choosing.c
+@@ -30,7 +30,6 @@
+ #include <gtk/gtk.h>
+ #include <glib/gi18n.h>
+ #include <gio/gio.h>
+-#include <gio/gdesktopappinfo.h>
+ #include <stdlib.h>
+ 
+ #include <gdk/gdk.h>
+diff --git a/src/nautilus-properties.c b/src/nautilus-properties.c
+index 203b77c..dd49b98 100644
+--- a/src/nautilus-properties.c
++++ b/src/nautilus-properties.c
+@@ -23,7 +23,9 @@
+ 
+ #include <adwaita.h>
+ #include <gdk/gdkkeysyms.h>
++#ifndef G_OS_WIN32
+ #include <gio/gunixmounts.h>
++#endif
+ #include <glib/gi18n.h>
+ #include <glycin.h>
+ #include <gtk/gtk.h>
+@@ -2521,6 +2523,12 @@ open_link_target (NautilusPropertiesWidget *self)
+ static void
+ setup_open_in_disks (NautilusPropertiesWidget *self)
+ {
++#ifdef G_OS_WIN32
++    /* The GNOME Disks block-device action is not a Windows API. Until a
++     * native disk-management action exists, do not offer a dead control. */
++    g_clear_pointer (&self->device_identifier, g_free);
++    gtk_widget_set_visible (self->open_in_disks_button_row, FALSE);
++#else
+     g_autoptr (GMount) mount = NULL;
+     g_autoptr (GVolume) volume = NULL;
+ 
+@@ -2553,6 +2561,7 @@ setup_open_in_disks (NautilusPropertiesWidget *self)
+     }
+ 
+     gtk_widget_set_visible (self->open_in_disks_button_row, (self->device_identifier != NULL));
++#endif
+ }
+ 
+ static void

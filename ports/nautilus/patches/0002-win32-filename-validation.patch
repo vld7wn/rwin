@@ -1,0 +1,257 @@
+diff --git a/po/ru.po b/po/ru.po
+index d44274a..53a3f5d 100644
+--- a/po/ru.po
++++ b/po/ru.po
+@@ -7128,3 +7128,15 @@ msgstr "Закрыть"
+ 
+ #~ msgid "Reset zoom"
+ #~ msgstr "Сбросить масштаб"
++
++#: src/nautilus-filename-validator.c
++msgid "This name contains characters not allowed by Windows"
++msgstr "Это имя содержит символы, недопустимые в Windows"
++
++#: src/nautilus-filename-validator.c
++msgid "This name is reserved by Windows"
++msgstr "Это имя зарезервировано Windows"
++
++#: src/nautilus-filename-validator.c
++msgid "Windows names cannot end with a space or a period"
++msgstr "Имена в Windows не могут заканчиваться пробелом или точкой"
+diff --git a/src/meson.build b/src/meson.build
+index 8fdf4f1..494092e 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -123,6 +123,7 @@ libnautilus_sources = [
+   'nautilus-filename-utilities.h',
+   'nautilus-filename-validator.c',
+   'nautilus-filename-validator.h',
++  'nautilus-win32-filename.h',
+   'nautilus-files-view-dnd.c',
+   'nautilus-files-view-dnd.h',
+   'nautilus-files-view.c',
+diff --git a/src/nautilus-filename-validator.c b/src/nautilus-filename-validator.c
+index 952e1cd..a53a9c5 100644
+--- a/src/nautilus-filename-validator.c
++++ b/src/nautilus-filename-validator.c
+@@ -14,6 +14,10 @@
+ #include <glib/gi18n.h>
+ #include <gtk/gtk.h>
+ 
++#ifdef G_OS_WIN32
++#include "nautilus-win32-filename.h"
++#endif
++
+ #define FILE_NAME_DUPLICATED_LABEL_TIMEOUT 500
+ 
+ struct _NautilusFilenameValidator
+@@ -114,6 +118,18 @@ nautilus_filename_validator_ignore_existing_file (NautilusFilenameValidator *sel
+ gchar *
+ nautilus_filename_validator_get_new_name (NautilusFilenameValidator *self)
+ {
++#ifdef G_OS_WIN32
++    if (self->containing_directory != NULL)
++    {
++        g_autoptr (GFile) location = nautilus_directory_get_location (self->containing_directory);
++        if (g_file_has_uri_scheme (location, "file"))
++        {
++            /* Preserve leading spaces and reject trailing ASCII spaces rather
++             * than silently changing the requested name on Windows. */
++            return g_strdup (self->new_name);
++        }
++    }
++#endif
+     return nautilus_filename_strip (g_strdup (self->new_name));
+ }
+ 
+@@ -149,6 +165,38 @@ nautilus_filename_validator_name_is_valid (NautilusFilenameValidator  *self,
+                                      _("File name is too long");
+     }
+ 
++#ifdef G_OS_WIN32
++    if (is_valid)
++    {
++        g_autoptr (GFile) location = nautilus_directory_get_location (self->containing_directory);
++        if (g_file_has_uri_scheme (location, "file"))
++        {
++            switch (nautilus_win32_filename_check (name))
++            {
++                case NAUTILUS_WIN32_FILENAME_OK:
++                    break;
++                case NAUTILUS_WIN32_FILENAME_INVALID:
++                    *error_message = _("This name contains characters not allowed by Windows");
++                    is_valid = FALSE;
++                    break;
++                case NAUTILUS_WIN32_FILENAME_RESERVED:
++                    *error_message = _("This name is reserved by Windows");
++                    is_valid = FALSE;
++                    break;
++                case NAUTILUS_WIN32_FILENAME_TRAILING:
++                    *error_message = _("Windows names cannot end with a space or a period");
++                    is_valid = FALSE;
++                    break;
++                case NAUTILUS_WIN32_FILENAME_TOO_LONG:
++                    *error_message = is_folder ? _("Folder name is too long") :
++                                                  _("File name is too long");
++                    is_valid = FALSE;
++                    break;
++            }
++        }
++    }
++#endif
++
+     if (is_valid && g_str_has_prefix (name, "."))
+     {
+         /* We must warn about the side effect */
+diff --git a/src/nautilus-win32-filename.h b/src/nautilus-win32-filename.h
+new file mode 100644
+index 0000000..07e7617
+--- /dev/null
++++ b/src/nautilus-win32-filename.h
+@@ -0,0 +1,146 @@
++/*
++ * Windows filename rules for the RustExplorer Nautilus port.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++typedef enum
++{
++    NAUTILUS_WIN32_FILENAME_OK,
++    NAUTILUS_WIN32_FILENAME_INVALID,
++    NAUTILUS_WIN32_FILENAME_RESERVED,
++    NAUTILUS_WIN32_FILENAME_TRAILING,
++    NAUTILUS_WIN32_FILENAME_TOO_LONG
++} NautilusWin32FilenameResult;
++
++static inline unsigned char
++nautilus_win32_ascii_upper (unsigned char c)
++{
++    return c >= 'a' && c <= 'z' ? (unsigned char) (c - 'a' + 'A') : c;
++}
++
++static inline int
++nautilus_win32_ascii_equal (const unsigned char *text,
++                            size_t               len,
++                            const char          *word)
++{
++    if (strlen (word) != len)
++        return 0;
++    for (size_t i = 0; i < len; ++i)
++        if (nautilus_win32_ascii_upper (text[i]) != (unsigned char) word[i])
++            return 0;
++    return 1;
++}
++
++/* A device name remains reserved when followed by an extension. Win32 also
++ * recognizes COM and LPT followed by superscript digit 1, 2 or 3. */
++static inline int
++nautilus_win32_filename_reserved (const unsigned char *text)
++{
++    size_t stem = 0;
++    while (text[stem] && text[stem] != '.')
++        ++stem;
++    while (stem && text[stem - 1] == ' ')
++        --stem;
++
++    if (nautilus_win32_ascii_equal (text, stem, "CON") ||
++        nautilus_win32_ascii_equal (text, stem, "PRN") ||
++        nautilus_win32_ascii_equal (text, stem, "AUX") ||
++        nautilus_win32_ascii_equal (text, stem, "NUL") ||
++        nautilus_win32_ascii_equal (text, stem, "CONIN$") ||
++        nautilus_win32_ascii_equal (text, stem, "CONOUT$"))
++        return 1;
++
++    if (stem == 4 || stem == 5)
++    {
++        int serial_or_printer = nautilus_win32_ascii_equal (text, 3, "COM") ||
++                                nautilus_win32_ascii_equal (text, 3, "LPT");
++        int digit = stem == 4 && text[3] >= '1' && text[3] <= '9';
++        int superscript = stem == 5 && text[3] == 0xc2 &&
++                         (text[4] == 0xb9 || text[4] == 0xb2 || text[4] == 0xb3);
++        if (serial_or_printer && (digit || superscript))
++            return 1;
++    }
++    return 0;
++}
++
++/* A single conventional Win32 component, not a path. This validates UTF-8
++ * strictly and counts UTF-16 code units (surrogate pairs consume two).
++ * 255 is the NTFS/FAT component limit, not a total path limit; the target
++ * volume and I/O operation remain authoritative for other restrictions. */
++static inline NautilusWin32FilenameResult
++nautilus_win32_filename_check (const char *name)
++{
++    if (name == NULL || *name == '\0')
++        return NAUTILUS_WIN32_FILENAME_INVALID;
++
++    const unsigned char *text = (const unsigned char *) name;
++    size_t length = strlen (name);
++    size_t units = 0;
++
++    for (size_t i = 0; i < length;)
++    {
++        unsigned char first = text[i];
++        uint32_t codepoint;
++        size_t bytes;
++        uint32_t minimum;
++
++        if (first < 0x80)
++        {
++            codepoint = first;
++            bytes = 1;
++            minimum = 0;
++        }
++        else if (first >= 0xc2 && first <= 0xdf)
++        {
++            codepoint = first & 0x1f;
++            bytes = 2;
++            minimum = 0x80;
++        }
++        else if (first >= 0xe0 && first <= 0xef)
++        {
++            codepoint = first & 0x0f;
++            bytes = 3;
++            minimum = 0x800;
++        }
++        else if (first >= 0xf0 && first <= 0xf4)
++        {
++            codepoint = first & 0x07;
++            bytes = 4;
++            minimum = 0x10000;
++        }
++        else
++            return NAUTILUS_WIN32_FILENAME_INVALID;
++
++        if (bytes > length - i)
++            return NAUTILUS_WIN32_FILENAME_INVALID;
++        for (size_t j = 1; j < bytes; ++j)
++        {
++            if ((text[i + j] & 0xc0) != 0x80)
++                return NAUTILUS_WIN32_FILENAME_INVALID;
++            codepoint = (codepoint << 6) | (text[i + j] & 0x3f);
++        }
++        if (codepoint < minimum || codepoint > 0x10ffff ||
++            (codepoint >= 0xd800 && codepoint <= 0xdfff))
++            return NAUTILUS_WIN32_FILENAME_INVALID;
++
++        if (codepoint < 0x20 ||
++            (codepoint < 0x80 && strchr ("<>:\"/\\|?*", (int) codepoint)))
++            return NAUTILUS_WIN32_FILENAME_INVALID;
++
++        units += codepoint >= 0x10000 ? 2 : 1;
++        i += bytes;
++    }
++
++    if (text[length - 1] == '.' || text[length - 1] == ' ')
++        return NAUTILUS_WIN32_FILENAME_TRAILING;
++    if (nautilus_win32_filename_reserved (text))
++        return NAUTILUS_WIN32_FILENAME_RESERVED;
++    if (units > 255)
++        return NAUTILUS_WIN32_FILENAME_TOO_LONG;
++    return NAUTILUS_WIN32_FILENAME_OK;
++}

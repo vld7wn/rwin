@@ -1,0 +1,390 @@
+diff --git a/meson.build b/meson.build
+index fb9fa17..7d04416 100644
+--- a/meson.build
++++ b/meson.build
+@@ -112,12 +112,14 @@ if host_machine.system() == 'windows'
+   ]
+ endif
+ 
+-subproject('libgxdp',
+-  default_options: [
+-    'tests=false',
+-    'werror=false',
+-  ],
+-)
++if host_machine.system() != 'windows'
++  subproject('libgxdp',
++    default_options: [
++      'tests=false',
++      'werror=false',
++    ],
++  )
++endif
+ 
+ gio = dependency('gio-2.0', version: glib_ver)
+ if host_machine.system() == 'windows'
+@@ -134,9 +136,16 @@ gnome_autoar = dependency('gnome-autoar-0', version: '>= 0.4.4')
+ gnome_desktop = dependency('gnome-desktop-4', version: '>= 43')
+ gtk = dependency('gtk4', version: '>= 4.24.0')
+ libadwaita = dependency('libadwaita-1', version: '>= 1.8.alpha')
+-libgxdp = dependency('libgxdp')
+-libportal = dependency('libportal', version: '>= 0.7')
+-libportal_gtk4 = dependency('libportal-gtk4', version: '>= 0.5')
++if host_machine.system() == 'windows'
++  # XDG portals, Flatpak and Wayland integration are not native Win32 services.
++  libgxdp = declare_dependency()
++  libportal = declare_dependency()
++  libportal_gtk4 = declare_dependency()
++else
++  libgxdp = dependency('libgxdp')
++  libportal = dependency('libportal', version: '>= 0.7')
++  libportal_gtk4 = dependency('libportal-gtk4', version: '>= 0.5')
++endif
+ tinysparql = dependency('tinysparql-3.0', version: '>= 3.8')
+ icu_dep = dependency('icu-uc', version: '>=56')
+ icu_i18n_dep = dependency('icu-i18n', version: '>=56')
+diff --git a/po/ru.po b/po/ru.po
+index 53a3f5d..8ed3851 100644
+--- a/po/ru.po
++++ b/po/ru.po
+@@ -7140,3 +7140,7 @@ msgstr "Это имя зарезервировано Windows"
+ #: src/nautilus-filename-validator.c
+ msgid "Windows names cannot end with a space or a period"
+ msgstr "Имена в Windows не могут заканчиваться пробелом или точкой"
++
++#: src/nautilus-files-view.c
++msgid "This feature is not available on Windows yet"
++msgstr "Эта функция пока недоступна в Windows"
+diff --git a/src/meson.build b/src/meson.build
+index 21e019d..a439da1 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -46,12 +46,6 @@ libnautilus_sources = [
+     interface_prefix: 'org.gnome',
+     namespace: 'Nautilus'
+   ),
+-  gnome.gdbus_codegen(
+-    'xdg-desktop-portal-dbus',
+-    sources: desktop_portal_dbus_interfaces_files,
+-    interface_prefix: 'org.freedesktop.impl.portal.',
+-    namespace: 'XdpImpl',
+-  ),
+   'nautilus-app-chooser.c',
+   'nautilus-app-chooser.h',
+   'nautilus-app-chooser-widget.c',
+@@ -190,10 +184,6 @@ libnautilus_sources = [
+   'nautilus-operations-ui-manager.h',
+   'nautilus-pathbar.c',
+   'nautilus-pathbar.h',
+-  'nautilus-portal.c',
+-  'nautilus-portal.h',
+-  'nautilus-portal-request.c',
+-  'nautilus-portal-request.h',
+   'nautilus-preferences-dialog.c',
+   'nautilus-preferences-dialog.h',
+   'nautilus-previewer.c',
+@@ -293,10 +283,27 @@ libnautilus_sources = [
+   'nautilus-x-content-bar.h',
+ ]
+ 
++if host_machine.system() != 'windows'
++  libnautilus_sources += [
++    gnome.gdbus_codegen(
++      'xdg-desktop-portal-dbus',
++      sources: desktop_portal_dbus_interfaces_files,
++      interface_prefix: 'org.freedesktop.impl.portal.',
++      namespace: 'XdpImpl',
++    ),
++    'nautilus-portal.c',
++    'nautilus-portal.h',
++    'nautilus-portal-request.c',
++    'nautilus-portal-request.h',
++  ]
++endif
++
+ nautilus_deps = [
+   cloudproviders,
+   config_h,
++  gio,
+   gio_unix,
++  glib,
+   glycin,
+   glycin_gtk4,
+   gmodule,
+diff --git a/src/nautilus-application.c b/src/nautilus-application.c
+index 46dd13d..362efea 100644
+--- a/src/nautilus-application.c
++++ b/src/nautilus-application.c
+@@ -38,7 +38,9 @@
+ #include <glib/gi18n.h>
+ #include <glib/gstdio.h>
+ #include <gtk/gtk.h>
++#ifndef G_OS_WIN32
+ #include <libportal/portal.h>
++#endif
+ #include <nautilus-extension.h>
+ #include <signal.h>
+ #include <sys/stat.h>
+@@ -59,7 +61,9 @@
+ #include "nautilus-global-preferences.h"
+ #include "nautilus-icon-info.h"
+ #include "nautilus-module.h"
++#ifndef G_OS_WIN32
+ #include "nautilus-portal.h"
++#endif
+ #include "nautilus-preferences-dialog.h"
+ #include "nautilus-previewer.h"
+ #include "nautilus-progress-persistence-handler.h"
+@@ -79,7 +83,9 @@ struct _NautilusApplication
+     NautilusProgressPersistenceHandler *progress_handler;
+     NautilusDBusManager *dbus_manager;
+     NautilusFreedesktopDBus *fdb_manager;
++#ifndef G_OS_WIN32
+     NautilusPortal *portal_implementation;
++#endif
+ 
+     NautilusBookmarkList *bookmark_list;
+ 
+@@ -1039,6 +1045,7 @@ maybe_migrate_gtk_filechooser_preferences (void)
+     }
+ }
+ 
++#ifndef G_OS_WIN32
+ static void
+ nautilus_application_identify_to_portal (GApplication *app)
+ {
+@@ -1066,6 +1073,8 @@ nautilus_application_identify_to_portal (GApplication *app)
+                             NULL, NULL, NULL);
+ }
+ 
++#endif
++
+ static void
+ nautilus_application_startup (GApplication *app)
+ {
+@@ -1073,6 +1082,7 @@ nautilus_application_startup (GApplication *app)
+ 
+     g_application_set_resource_base_path (G_APPLICATION (self), "/org/gnome/nautilus");
+ 
++#ifndef G_OS_WIN32
+     /* Register the app with the host app registry in XDG Desktop Portal before
+      * we initialize GDK display, which on Wayland uses Settings portal.
+      * This is needed for subsequent portal calls to access app id, which is
+@@ -1087,6 +1097,8 @@ nautilus_application_startup (GApplication *app)
+      * it during the chain-up. */
+     nautilus_portal_setup_gxdp ();
+ 
++#endif
++
+     /* Chain up to the GtkApplication implementation early, so that gtk_init()
+      * is called for us.
+      */
+@@ -1154,11 +1166,13 @@ nautilus_application_dbus_register (GApplication     *app,
+         return FALSE;
+     }
+ 
++#ifndef G_OS_WIN32
+     self->portal_implementation = nautilus_portal_new ();
+     if (!nautilus_portal_register (self->portal_implementation, connection, error))
+     {
+         return FALSE;
+     }
++#endif
+ 
+     self->search_provider = nautilus_shell_search_provider_new ();
+     if (!nautilus_shell_search_provider_register (self->search_provider, connection, error))
+@@ -1190,11 +1204,13 @@ nautilus_application_dbus_unregister (GApplication    *app,
+         g_clear_object (&self->fdb_manager);
+     }
+ 
++#ifndef G_OS_WIN32
+     if (self->portal_implementation != NULL)
+     {
+         nautilus_portal_unregister (self->portal_implementation);
+         g_clear_object (&self->portal_implementation);
+     }
++#endif
+ 
+     if (self->search_provider)
+     {
+@@ -1392,6 +1408,11 @@ nautilus_application_search (NautilusApplication *self,
+ gboolean
+ nautilus_application_is_sandboxed (void)
+ {
++#ifdef G_OS_WIN32
++    /* This upstream predicate is specifically about the XDG/Flatpak portal,
++     * not a test of generic Windows process isolation. */
++    return FALSE;
++#else
+     static gboolean ret;
+ 
+     static gsize init = 0;
+@@ -1403,4 +1424,5 @@ nautilus_application_is_sandboxed (void)
+     }
+ 
+     return ret;
++#endif
+ }
+diff --git a/src/nautilus-files-view.c b/src/nautilus-files-view.c
+index 768409b..eac094a 100644
+--- a/src/nautilus-files-view.c
++++ b/src/nautilus-files-view.c
+@@ -32,8 +32,10 @@
+ #include <glib/gstdio.h>
+ #include <gtk/gtk.h>
+ #include <gnome-autoar/gnome-autoar.h>
++#ifndef G_OS_WIN32
+ #include <libportal/portal.h>
+ #include <libportal-gtk4/portal-gtk4.h>
++#endif
+ #include <nautilus-extension.h>
+ 
+ #include "nautilus-application.h"
+@@ -1427,6 +1429,7 @@ action_open_item_new_tab (GSimpleAction *action,
+                                         TRUE);
+ }
+ 
++#ifndef G_OS_WIN32
+ static void
+ sandboxed_choose_program_callback (GObject      *source_object,
+                                    GAsyncResult *res,
+@@ -1482,6 +1485,8 @@ sandboxed_choose_program (GList     *files,
+                          g_steal_pointer (&files));
+ }
+ 
++#endif
++
+ static void
+ app_choosen (AdwDialog *dialog,
+              gpointer   user_data)
+@@ -1513,11 +1518,13 @@ choose_program (NautilusFilesView *view,
+ 
+     parent_window = nautilus_files_view_get_containing_window (view);
+ 
++#ifndef G_OS_WIN32
+     if (nautilus_application_is_sandboxed ())
+     {
+         sandboxed_choose_program (g_steal_pointer (&files), parent_window);
+         return;
+     }
++#endif
+ 
+     dialog = nautilus_app_chooser_new (files);
+     g_object_set_data_full (G_OBJECT (dialog),
+@@ -6305,6 +6312,7 @@ action_compress (GSimpleAction *action,
+     nautilus_files_view_compress_dialog_new (view);
+ }
+ 
++#ifndef G_OS_WIN32
+ static void
+ send_email_done (GObject      *source_object,
+                  GAsyncResult *res,
+@@ -6421,6 +6429,19 @@ action_send_email (GSimpleAction *action,
+     }
+ }
+ 
++#else
++/* The action remains registered, but cannot be enabled on Windows until
++ * its native integration exists. A premature activation reports honestly. */
++static void
++action_send_email (GSimpleAction *action,
++                   GVariant      *state,
++                   gpointer       user_data)
++{
++    nautilus_show_ok_dialog (_("This feature is not available on Windows yet"),
++                             NULL, GTK_WIDGET (user_data));
++}
++#endif
++
+ static gboolean
+ can_run_in_terminal (NautilusFileList *selection)
+ {
+@@ -6483,6 +6504,7 @@ action_run_in_terminal (GSimpleAction *action,
+     g_chdir (old_working_dir);
+ }
+ 
++#ifndef G_OS_WIN32
+ static gboolean
+ can_set_wallpaper (NautilusFileList *selection)
+ {
+@@ -6571,6 +6593,19 @@ action_set_as_wallpaper (GSimpleAction *action,
+     }
+ }
+ 
++#else
++/* The action remains registered, but cannot be enabled on Windows until
++ * its native integration exists. A premature activation reports honestly. */
++static void
++action_set_as_wallpaper (GSimpleAction *action,
++                   GVariant      *state,
++                   gpointer       user_data)
++{
++    nautilus_show_ok_dialog (_("This feature is not available on Windows yet"),
++                             NULL, GTK_WIDGET (user_data));
++}
++#endif
++
+ static void
+ file_mount_callback (NautilusFile *file,
+                      GFile        *result_location,
+@@ -7349,7 +7384,9 @@ nautilus_files_view_update_actions_state (NautilusFilesView *self)
+     gboolean can_star_current_directory;
+     gboolean show_star;
+     gboolean show_unstar;
++#ifndef G_OS_WIN32
+     g_autoptr (GAppInfo) app_info_mailto = NULL;
++#endif
+ 
+     view_action_group = self->view_action_group;
+ 
+@@ -7385,7 +7422,9 @@ nautilus_files_view_update_actions_state (NautilusFilesView *self)
+     settings_show_create_link = g_settings_get_boolean (nautilus_preferences,
+                                                         NAUTILUS_PREFERENCES_SHOW_CREATE_LINK);
+ 
++#ifndef G_OS_WIN32
+     app_info_mailto = g_app_info_get_default_for_uri_scheme ("mailto");
++#endif
+ 
+     /* Right click actions
+      * Selection menu actions
+@@ -7490,9 +7529,13 @@ nautilus_files_view_update_actions_state (NautilusFilesView *self)
+                                  can_run_in_terminal (selection));
+     action = g_action_map_lookup_action (G_ACTION_MAP (view_action_group),
+                                          "set-as-wallpaper");
++#ifdef G_OS_WIN32
++    g_simple_action_set_enabled (G_SIMPLE_ACTION (action), FALSE);
++#else
+     g_simple_action_set_enabled (G_SIMPLE_ACTION (action),
+                                  mode == NAUTILUS_MODE_BROWSE &&
+                                  can_set_wallpaper (selection));
++#endif
+     action = g_action_map_lookup_action (G_ACTION_MAP (view_action_group),
+                                          "restore-from-trash");
+     g_simple_action_set_enabled (G_SIMPLE_ACTION (action),
+@@ -7565,9 +7608,13 @@ nautilus_files_view_update_actions_state (NautilusFilesView *self)
+                                  !settings_show_create_link);
+     action = g_action_map_lookup_action (G_ACTION_MAP (view_action_group),
+                                          "send-email");
++#ifdef G_OS_WIN32
++    g_simple_action_set_enabled (G_SIMPLE_ACTION (action), FALSE);
++#else
+     g_simple_action_set_enabled (G_SIMPLE_ACTION (action),
+                                  mode == NAUTILUS_MODE_BROWSE &&
+                                  app_info_mailto != NULL);
++#endif
+     action = g_action_map_lookup_action (G_ACTION_MAP (view_action_group),
+                                          "copy-to");
+     g_simple_action_set_enabled (G_SIMPLE_ACTION (action),
+@@ -9574,6 +9621,12 @@ nautilus_files_view_init (NautilusFilesView *self)
+                                      view_entries,
+                                      G_N_ELEMENTS (view_entries),
+                                      self);
++#ifdef G_OS_WIN32
++    g_simple_action_set_enabled (G_SIMPLE_ACTION (g_action_map_lookup_action (
++                                     G_ACTION_MAP (self->view_action_group), "set-as-wallpaper")), FALSE);
++    g_simple_action_set_enabled (G_SIMPLE_ACTION (g_action_map_lookup_action (
++                                     G_ACTION_MAP (self->view_action_group), "send-email")), FALSE);
++#endif
+     gtk_widget_insert_action_group (GTK_WIDGET (self),
+                                     "view",
+                                     G_ACTION_GROUP (self->view_action_group));

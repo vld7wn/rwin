@@ -1,0 +1,55 @@
+# RustExplorer — Nautilus 51.2 Windows port (restart checkpoint 0.2)
+
+This is the actual GNOME Files codebase, not another file-manager UI.
+It is an **initial source/patch checkpoint**, not an executable or a Windows build.
+
+## Directory structure
+
+- `upstream/` — untouched Nautilus 51.2. All 565 Git blobs match the upstream commit.
+- `upstream-manifest.json` — original file names, modes, lengths and blob SHA-1 hashes.
+- `patches/` — seven ordered port patches (including the original three).
+- `tools/port.py` — offline verification, non-overwriting preparation and host test.
+- `tests/` — portable Windows filename and logical-drive model tests.
+- `LICENSE` — GNU GPL version 3 text copied from upstream.
+
+Original source tag [51.2](https://github.com/GNOME/nautilus/tree/51.2);
+commit `e77b8eed669fa68aad6dc50d86e2f971fe591b67`;
+tree `1e3295f38644947223c54c4df55aed07494c8cc3`.
+Original project metadata declares GPL-3.0-or-later; individual inherited
+copyright and SPDX notices remain intact. Newly written port code is
+GPL-3.0-or-later. Independent RWin code is outside this archive.
+
+## Reproduce the checkpoint (Python 3 and Git already installed)
+
+The Git branch stores the complete ordered port patch set, tests and upstream
+manifest. The standalone checkpoint archive also includes all original source
+files offline. A fresh Git checkout can retrieve the exact upstream release
+using `python3 tools/port.py fetch`; this verifies the pinned commit, tree and
+all 565 blobs before accepting the source directory. No floating dependencies
+are used for source retrieval.
+
+
+From `ports/nautilus` on Linux or on a machine with Python and Git:
+
+```sh
+python3 tools/port.py verify
+python3 tools/port.py test
+python3 tools/port.py prepare --out ../rustexplorer-patched-source
+```
+
+On Windows use `py -3` or `python` if `python3` is unavailable.
+The test requires an existing GCC-compatible C11 compiler, such as GCC in
+an MSYS2 UCRT64 terminal. The tests only build small command-line helpers,
+not Nautilus. Preparation does not overwrite existing output; the
+upstream files are never changed.
+
+## Состояние
+
+Исходный интерфейс GTK4/Libadwaita, ресурсы, русская локализация и исходные
+лицензии сохранены. Патчи исправляют начальные несоответствия Win32, получают Windows Known Folders,
+расширяют список дисков и отделяют Linux-specific GIO/portals от Windows.
+Четыре пакета больше не требуются в Windows-ветке конфигурации Meson.
+Нативные API, GUI и доступность прочих пакетов пока не проверены компиляцией.
+
+Полный Meson configure, компиляция и GUI на Windows ещё не выполнены.
+Подробности: `../../docs/explorer/nautilus-port-audit.md`.

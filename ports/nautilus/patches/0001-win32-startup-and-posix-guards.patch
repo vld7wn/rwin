@@ -1,0 +1,130 @@
+diff --git a/src/meson.build b/src/meson.build
+index 2fe4ffb..8fdf4f1 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -339,14 +339,16 @@ nautilus = executable(
+   install: true
+ )
+ 
+-executable(
+-  'nautilus-autorun-software',
+-  'nautilus-autorun-software.c',
+-  include_directories: nautilus_include_dirs,
+-  dependencies: [
+-    config_h,
+-    gtk,
+-    libadwaita,
+-  ],
+-  install: true
+-)
++if host_machine.system() != 'windows'
++  executable(
++    'nautilus-autorun-software',
++    'nautilus-autorun-software.c',
++    include_directories: nautilus_include_dirs,
++    dependencies: [
++      config_h,
++      gtk,
++      libadwaita,
++    ],
++    install: true
++  )
++endif
+diff --git a/src/nautilus-file-utilities.c b/src/nautilus-file-utilities.c
+index 2b00410..2e3ed35 100644
+--- a/src/nautilus-file-utilities.c
++++ b/src/nautilus-file-utilities.c
+@@ -39,9 +39,11 @@
+ #include <glib/gi18n.h>
+ #include <glib/gstdio.h>
+ #include <gio/gio.h>
+-#include <unistd.h>
+ #include <stdlib.h>
++#ifndef G_OS_WIN32
++#include <unistd.h>
+ #include <sys/vfs.h>
++#endif
+ 
+ #define NAUTILUS_USER_DIRECTORY_NAME "nautilus"
+ #define DEFAULT_NAUTILUS_DIRECTORY_MODE (0755)
+@@ -1009,6 +1011,14 @@ nautilus_get_common_filename_prefix_from_filenames (const char * const *filename
+ glong
+ nautilus_get_max_child_name_length_for_location (GFile *location)
+ {
++#ifdef G_OS_WIN32
++    g_return_val_if_fail (G_IS_FILE (location), -1);
++
++    /* The callers expect a UTF-8 byte budget. Windows volume limits are in
++     * UTF-16 code units, not bytes; avoid truncating Unicode names using a
++     * misleading byte budget. The native filename validator checks units. */
++    return -1;
++#else
+     glong name_max;
+     glong path_max;
+     glong max_child_name_length;
+@@ -1054,6 +1064,7 @@ nautilus_get_max_child_name_length_for_location (GFile *location)
+     }
+ 
+     return max_child_name_length;
++#endif
+ }
+ 
+ void
+@@ -1162,6 +1173,10 @@ nautilus_location_is_autofs_mountpoint (GFile *location)
+ {
+     g_return_val_if_fail (G_IS_FILE (location), FALSE);
+ 
++#ifdef G_OS_WIN32
++    /* Linux autofs does not exist on native Windows. */
++    return FALSE;
++#else
+     g_autofree char *path = g_file_get_path (location);
+     struct statfs buf;
+     gint fd;
+@@ -1186,6 +1201,7 @@ nautilus_location_is_autofs_mountpoint (GFile *location)
+     close (fd);
+ 
+     return (buf.f_type == AUTOFS_SUPER_MAGIC);
++#endif
+ }
+ 
+ gboolean
+diff --git a/src/nautilus-main.c b/src/nautilus-main.c
+index 3ca374e..280c61d 100644
+--- a/src/nautilus-main.c
++++ b/src/nautilus-main.c
+@@ -32,15 +32,17 @@
+ 
+ #include <glib/gi18n.h>
+ #include <gtk/gtk.h>
+-#include <gio/gdesktopappinfo.h>
+ 
++#include <errno.h>
+ #include <locale.h>
+ #ifdef HAVE_MALLOC_H
+ #include <malloc.h>
+ #endif
+ #include <stdlib.h>
+ #include <string.h>
++#ifndef G_OS_WIN32
+ #include <unistd.h>
++#endif
+ 
+ int
+ main (int   argc,
+@@ -56,6 +58,7 @@ main (int   argc,
+ 
+     g_set_prgname (APPLICATION_ID);
+ 
++#ifndef G_OS_WIN32
+     if (getuid () == 0)
+     {
+         g_warning (_("Running as root is not supported. "
+@@ -63,6 +66,7 @@ main (int   argc,
+ 
+         exit (ENOTSUP);
+     }
++#endif
+ 
+     nautilus_register_resource ();
+     /* Run the nautilus application. */
