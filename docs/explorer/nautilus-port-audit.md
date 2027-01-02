@@ -501,3 +501,37 @@ upstream Meson options; Windows configure ещё не делался.
 - CI 53211876267 on clean Windows successfully downloaded and verified the local runtime and returned `GNOME nautilus 51.2` with exit 0 for both default and explicit runtime paths. However the strict GUI smoke aborted on a GLib critical from a failed GNOME D-Bus proxy (win32 session dbus binary not found). This is a genuine clean-PC GUI issue, not a missing static DLL.
 - Patch 0031 avoids GNOME system/session service proxy initialization on Windows, retains safe unavailable-action records, guards bus proxy setup if the proxy/connection is missing, and sets Windows G_APPLICATION_NON_UNIQUE instead of requiring a session-bus daemon. Side effect: independent process launches on Windows until native single-instance IPC is implemented; Linux's original single-instance flags remain. Disks/Settings/Console Linux-specific actions remain unavailable. No D-Bus service or system changes installed.
 - Added displayless gate for unavailable Windows GNOME service actions. Native clean runtime GUI and normal shutdown are still pending.
+
+## Stage 32 — verified and synchronized to Fedora (2027-01-02)
+
+- Both jobs of CI 53212607221 succeed at `e66756b5e9ea7bdd0c73f4baf965189b59f02622`.
+- Artifact 18429904113 downloaded unchanged, outer SHA-256
+  `55daa6cb52c525f69a26d9eceb9999b4b29ec851dcc629b310f85ac9c8415f47`;
+  all 838 internal entries checked; its 56 port sources match Git (44 exact,
+  12 Windows line endings only). Original 565/565 blob/tree verification and
+  all 31 previous patches passed on actual Fedora 45. Portable model checks
+  319/319 and 12 Python audit/sealing/runtime-plan checks passed.
+- CI diagnostics: normal folder 1116 ms, trash 582 ms, local runtime 570 ms,
+  all exit 0. First-run plan 74 official packages, 5146 selected files,
+  173509911 download bytes. Not a real-PC manual test or trusted signature.
+- Separate local clone created to preserve the historical laptop snapshot;
+  main and the historical code were not changed. Fedora connection then
+  became unavailable.
+
+## Stage 33 — type-icon candidate; pending CI
+
+- Patch 0032 adds a Windows-only native association icon path after the existing
+  custom/thumbnail path and before themed fallback. Synthetic fixed extension
+  names and Shell association lookups only; no selected executable or shortcut
+  is loaded/executed, no settings changed. Fixed Windows-specific/Office
+  allowlist preserves GNOME appearance for the other types.
+- Bounded asynchronous queue: 2 active workers, 32 waiting entries, 64 cached
+  entries, weak watchers; native pixels up to 256 px and two-background
+  alpha reconstruction. No real-time association refresh; reopen app after
+  association changes. Native per-file resources are not implemented.
+- C tests run in portable and Windows CI, with actual 16/32/64px shell results
+  required on Windows. The normal and user-local runtime GUI checks require
+  logs proving EXE and DOCX type icons reached the GTK cache.
+- New hunks inspected against the reconstructed target files after all 31
+  preceding patches. Fedora disconnected before local build of this stage;
+  do not call it a verified milestone until the new CI passes.

@@ -45,6 +45,7 @@ PATCHES = (
     "0029-win32-canonical-recycle-capture.patch",
     "0030-win32-native-trash-undo-redo.patch",
     "0031-win32-session-bus-free-launch.patch",
+    "0032-win32-native-type-icons.patch",
 )
 EXPECTED_COMMIT = "e77b8eed669fa68aad6dc50d86e2f971fe591b67"
 EXPECTED_TREE = "1e3295f38644947223c54c4df55aed07494c8cc3"
@@ -196,6 +197,14 @@ def test(compiler):
                             str(ROOT / "tests" / (name + ".c")),
                             "-o", str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
+        binary = Path(tmp) / ("test-win32-type-icon.exe" if os.name == "nt" else "test-win32-type-icon")
+        libs = ["-lshell32", "-lole32", "-luuid", "-lgdi32", "-luser32"] if os.name == "nt" else []
+        subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
+                        "-I" + str(source / "src"),
+                        str(source / "src" / "nautilus-win32-type-icon.c"),
+                        str(ROOT / "tests" / "test-win32-type-icon.c"),
+                        *libs, "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
 
 
 def test_glib(compiler):

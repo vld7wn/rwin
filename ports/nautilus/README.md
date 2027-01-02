@@ -7,7 +7,7 @@ This repository is the source/patch checkpoint. CI builds the original C/GTK app
 
 - `upstream/` — untouched Nautilus 51.2. All 565 Git blobs match the upstream commit.
 - `upstream-manifest.json` — original file names, modes, lengths and blob SHA-1 hashes.
-- `patches/` — twenty-four ordered port patches (including the original three).
+- `patches/` — thirty-two ordered port patches (including the original three).
 - `tools/port.py` — offline verification, non-overwriting preparation and host test.
 - `tests/` — portable Windows filename and logical-drive model tests.
 - `LICENSE` — GNU GPL version 3 text copied from upstream.
@@ -192,3 +192,33 @@ with size/SHA-256 and linked DLL SHA-256 checks; no machine-wide installation.
 User-local runtime provisioning and a native GUI smoke in a separate path
 with spaces are mandatory CI gates. First run requires Internet; subsequent
 launches use the local runtime. Pending native verification.
+
+## Stage 32 — verified clean local runtime
+
+[CI 53212607221](https://github.com/vld7wn/rwin/actions/runs/53212607221)
+passed both jobs at commit `e66756b5e9ea7bdd0c73f4baf965189b59f02622`.
+The actual GTK window, populated Recycle Bin and isolated user-local runtime
+window all closed normally (exit 0). Clean local runtime opened a responsive
+window in 570 ms on the disposable runner. The [linked development ZIP](https://github.com/vld7wn/rwin/actions/runs/53212607221/artifacts/18429904113)
+matches SHA-256 `55daa6cb52c525f69a26d9eceb9999b4b29ec851dcc629b310f85ac9c8415f47`
+and all 838 internal hashes. First launch without MSYS2 downloads 74 exact
+official packages (~166 MiB); this is not yet a signed standalone release.
+
+## Stage 33 — Windows association type icons (CI candidate)
+
+Patch 0032 requests Shell association icons for a bounded set of Windows-specific
+file types and Office formats, using only synthetic extension names and
+`SHGFI_USEFILEATTRIBUTES`, never the selected path. Keeps custom icons,
+thumbnails, folders, mounts, trash and ordinary GNOME themed documents intact.
+A main-context cache of 64 entries uses at most two worker requests and a bounded
+pending queue; weak file references and themed fallback remain on error.
+The provider uses system image list sizes and reconstructs transparent BGRA.
+The portable test exercises extension selection and pixel compositing; Windows
+also verifies actual Shell icons at 16/32/64 px. The GUI smoke explicitly
+requires EXE and DOCX association icons in the GTK cache, both with installed
+runtime and clean user-local runtime. No file is launched or modified.
+Embedded per-executable icons, shortcut target resolution, association-change
+refresh, high-DPI visual acceptance and real-PC performance remain open.
+This candidate was prepared after the Fedora connection was lost; CI rather
+than a local compilation must establish native availability. Do not treat
+it as verified before the new CI succeeds.

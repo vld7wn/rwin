@@ -25,6 +25,12 @@ $fixture = Join-Path ([IO.Path]::GetTempPath()) $fixtureName
 [IO.Directory]::CreateDirectory($fixture) | Out-Null
 [IO.Directory]::CreateDirectory((Join-Path $fixture 'Subfolder')) | Out-Null
 [IO.File]::WriteAllText((Join-Path $fixture 'example.txt'), 'RustExplorer GUI fixture')
+# Association fixture files are inert text; never invoke or open them.
+if (-not $Trash) {
+    [IO.File]::WriteAllText((Join-Path $fixture 'Type-icon-fixture.exe'), 'Not an executable; icon test only')
+    [IO.File]::WriteAllText((Join-Path $fixture 'Type-icon-fixture.docx'), 'Not an Office document; icon test only')
+    $env:G_MESSAGES_DEBUG = 'rustexplorer-type-icon'
+}
 $unicodeName = ([string][char]0x0424 + [char]0x0430 + [char]0x0439 + [char]0x043b) + '.txt'
 [IO.File]::WriteAllText((Join-Path $fixture $unicodeName), 'Unicode filename fixture')
 if ($Language) { $env:LANGUAGE = $Language }
@@ -164,6 +170,20 @@ public static class RustExplorerWindowCapture {
     if ($null -eq $exitCode -or $exitCode -ne 0) { throw "RustExplorer exit code $exitCode" }
     $result['exitCode'] = $exitCode
     if (-not (Test-Path -LiteralPath (Join-Path $fixture $unicodeName) -PathType Leaf)) { throw 'Fixture unexpectedly changed.' }
+    if (-not $Trash) {
+        $iconOutput = $stdoutTask.GetAwaiter().GetResult() + "`n" + $stderrTask.GetAwaiter().GetResult()
+        foreach ($type in @('exe','docx')) {
+            if ($iconOutput -notmatch ('Windows association icon ready: ' + $type + ' \(')) {
+                throw "Native association icon not delivered to GTK cache: $type"
+            }
+        }
+        foreach ($type in @('exe','docx')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $fixture ("Type-icon-fixture." + $type)) -PathType Leaf)) {
+                throw "Native association icon fixture was changed: $type"
+            }
+        }
+        $result['nativeTypeIcons'] = 'exe,docx'
+    }
     $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logsDir ($logPrefix + '-smoke.json')) -Encoding UTF8
     $result | ConvertTo-Json | Write-Host
     Write-Host ('GUI smoke: responsive ' + $target + ' window and normal shutdown.')

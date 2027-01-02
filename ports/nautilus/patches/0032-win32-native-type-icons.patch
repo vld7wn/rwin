@@ -1,0 +1,499 @@
+diff --git a/src/nautilus-win32-type-icon.h b/src/nautilus-win32-type-icon.h
+new file mode 100644
+--- /dev/null
++++ b/src/nautilus-win32-type-icon.h
+@@ -0,0 +1,22 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++#define NAUTILUS_WIN32_ICON_EXTENSION_MAX 16
++#define NAUTILUS_WIN32_ICON_MAX_SIZE 256
++
++/* Windows-specific types only; preserve the ordinary GNOME themed icons. */
++bool nautilus_win32_icon_extension (const char *basename,
++                                    char extension[NAUTILUS_WIN32_ICON_EXTENSION_MAX + 1]);
++
++/* Convert two opaque renders into premultiplied BGRA, in the black buffer. */
++bool nautilus_win32_icon_composite (uint8_t *black, const uint8_t *white,
++                                    size_t length, unsigned size);
++
++#ifdef _WIN32
++/* Synthetic extension, never a selected path. Caller frees returned pixels. */
++uint8_t *nautilus_win32_icon_load (const char *extension, unsigned size);
++#endif
+diff --git a/src/nautilus-win32-type-icon.c b/src/nautilus-win32-type-icon.c
+new file mode 100644
+--- /dev/null
++++ b/src/nautilus-win32-type-icon.c
+@@ -0,0 +1,193 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "nautilus-win32-type-icon.h"
++#include <stdlib.h>
++#include <string.h>
++
++static bool
++supported_extension (const char *ext)
++{
++    static const char *const types[] = {
++        "exe", "msi", "msp", "dll", "sys", "cpl", "ocx", "scr",
++        "lnk", "url", "bat", "cmd", "ps1", "reg",
++        "appx", "appxbundle", "msix", "msixbundle",
++        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "vsdx"
++    };
++    for (size_t i = 0; i < sizeof types / sizeof types[0]; i++)
++        if (strcmp (ext, types[i]) == 0)
++            return true;
++    return false;
++}
++
++bool
++nautilus_win32_icon_extension (const char *basename,
++                               char extension[NAUTILUS_WIN32_ICON_EXTENSION_MAX + 1])
++{
++    if (!basename || !extension || strpbrk (basename, "/\\:"))
++        return false;
++    const char *dot = strrchr (basename, '.');
++    if (!dot || dot == basename || dot[1] == '\0')
++        return false;
++    size_t n = strlen (dot + 1);
++    if (n > NAUTILUS_WIN32_ICON_EXTENSION_MAX)
++        return false;
++    for (size_t i = 0; i < n; i++)
++    {
++        unsigned char c = (unsigned char) dot[i + 1];
++        if (c >= 'A' && c <= 'Z')
++            c = (unsigned char) (c - 'A' + 'a');
++        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
++            return false;
++        extension[i] = (char) c;
++    }
++    extension[n] = '\0';
++    return supported_extension (extension);
++}
++
++bool
++nautilus_win32_icon_composite (uint8_t *black, const uint8_t *white,
++                               size_t length, unsigned size)
++{
++    if (!black || !white || black == white || !size ||
++        size > NAUTILUS_WIN32_ICON_MAX_SIZE ||
++        length != (size_t) size * size * 4)
++        return false;
++
++    for (size_t i = 0; i < length; i += 4)
++    {
++        /* White minus black estimates the background contribution. Clamp
++         * legacy inverted mask pixels to opaque; never invent invalid
++         * premultiplied RGB values. */
++        int delta = 255;
++        for (size_t channel = 0; channel < 3; channel++)
++        {
++            int d = (int) white[i + channel] - (int) black[i + channel];
++            if (d < delta)
++                delta = d;
++        }
++        unsigned alpha = delta > 0 ? 255u - (unsigned) delta : 255u;
++        for (size_t channel = 0; channel < 3; channel++)
++            if (black[i + channel] > alpha)
++                black[i + channel] = (uint8_t) alpha;
++        black[i + 3] = (uint8_t) alpha;
++    }
++    return true;
++}
++
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#define COBJMACROS
++#include <windows.h>
++#include <objbase.h>
++#include <shellapi.h>
++#include <commctrl.h>
++#include <commoncontrols.h>
++
++static bool
++render_icon (HICON icon, unsigned size, uint8_t background, uint8_t *output)
++{
++    BITMAPINFO info = {0};
++    info.bmiHeader.biSize = sizeof info.bmiHeader;
++    info.bmiHeader.biWidth = (LONG) size;
++    info.bmiHeader.biHeight = -(LONG) size;
++    info.bmiHeader.biPlanes = 1;
++    info.bmiHeader.biBitCount = 32;
++    info.bmiHeader.biCompression = BI_RGB;
++
++    void *bits = NULL;
++    HDC dc = CreateCompatibleDC (NULL);
++    if (!dc)
++        return false;
++    HBITMAP bitmap = CreateDIBSection (dc, &info, DIB_RGB_COLORS, &bits, NULL, 0);
++    if (!bitmap || !bits)
++    {
++        if (bitmap) DeleteObject (bitmap);
++        DeleteDC (dc);
++        return false;
++    }
++    HGDIOBJ previous = SelectObject (dc, bitmap);
++    bool ok = false;
++    if (previous && previous != HGDI_ERROR)
++    {
++        size_t length = (size_t) size * size * 4;
++        memset (bits, background, length);
++        ok = DrawIconEx (dc, 0, 0, icon, (int) size, (int) size, 0, NULL, DI_NORMAL) != 0;
++        if (ok && GdiFlush ())
++            memcpy (output, bits, length);
++        else
++            ok = false;
++        SelectObject (dc, previous);
++    }
++    DeleteObject (bitmap);
++    DeleteDC (dc);
++    return ok;
++}
++
++uint8_t *
++nautilus_win32_icon_load (const char *extension, unsigned size)
++{
++    if (!extension || !size || size > NAUTILUS_WIN32_ICON_MAX_SIZE ||
++        !supported_extension (extension))
++        return NULL;
++
++    HRESULT hr = CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
++    if (FAILED (hr))
++        return NULL;
++
++    /* Only these fixed extension strings are passed to Shell. Never use an
++     * actual selected path or ask an executable/shortcut for its resources. */
++    wchar_t synthetic[64] = L"RustExplorerType.";
++    const size_t offset = sizeof L"RustExplorerType." / sizeof(wchar_t) - 1;
++    for (size_t i = 0; i <= strlen (extension); i++)
++        synthetic[offset + i] = (wchar_t) (unsigned char) extension[i];
++
++    SHFILEINFOW info = {0};
++    HICON icon = NULL;
++    IImageList *list = NULL;
++    if (SHGetFileInfoW (synthetic, FILE_ATTRIBUTE_NORMAL, &info, sizeof info,
++                        SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES))
++    {
++        int kind = size <= 16 ? SHIL_SMALL : size <= 32 ? SHIL_LARGE :
++                   size <= 64 ? SHIL_EXTRALARGE : SHIL_JUMBO;
++        if (SUCCEEDED (SHGetImageList (kind, &IID_IImageList, (void **) &list)) && list)
++            IImageList_GetIcon (list, info.iIcon, ILD_TRANSPARENT, &icon);
++    }
++    if (list)
++        IImageList_Release (list);
++    if (!icon)
++    {
++        memset (&info, 0, sizeof info);
++        if (SHGetFileInfoW (synthetic, FILE_ATTRIBUTE_NORMAL, &info, sizeof info,
++                            SHGFI_ICON | SHGFI_USEFILEATTRIBUTES |
++                            (size <= 16 ? SHGFI_SMALLICON : SHGFI_LARGEICON)))
++            icon = info.hIcon;
++    }
++
++    uint8_t *result = NULL;
++    if (icon)
++    {
++        size_t length = (size_t) size * size * 4;
++        uint8_t *black = malloc (length);
++        uint8_t *white = malloc (length);
++        if (black && white &&
++            render_icon (icon, size, 0, black) && render_icon (icon, size, 255, white) &&
++            nautilus_win32_icon_composite (black, white, length, size))
++        {
++            /* Do not cache an empty/fully transparent icon as a success. */
++            for (size_t i = 3; i < length; i += 4)
++            {
++                if (black[i])
++                {
++                    result = black;
++                    black = NULL;
++                    break;
++                }
++            }
++        }
++        free (black);
++        free (white);
++        DestroyIcon (icon);
++    }
++    CoUninitialize ();
++    return result;
++}
++#endif
+diff --git a/src/nautilus-win32-type-icon-cache.h b/src/nautilus-win32-type-icon-cache.h
+new file mode 100644
+--- /dev/null
++++ b/src/nautilus-win32-type-icon-cache.h
+@@ -0,0 +1,8 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include "nautilus-file.h"
++
++/* Main context only. Returns a new reference to a ready native type icon,
++ * or NULL while resolving / on failure; caller retains the original theme. */
++GdkPaintable *nautilus_win32_type_icon_lookup (NautilusFile *file, int size, int scale);
+diff --git a/src/nautilus-win32-type-icon-cache.c b/src/nautilus-win32-type-icon-cache.c
+new file mode 100644
+--- /dev/null
++++ b/src/nautilus-win32-type-icon-cache.c
+@@ -0,0 +1,205 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#define G_LOG_DOMAIN "rustexplorer-type-icon"
++#include "nautilus-win32-type-icon-cache.h"
++#include "nautilus-win32-type-icon.h"
++#include "nautilus-directory-notify.h"
++#include <gtk/gtk.h>
++#include <stdlib.h>
++
++#define CACHE_LIMIT 64
++#define QUEUE_LIMIT 32
++#define WORKER_LIMIT 2
++#define WATCHER_LIMIT 128
++
++typedef struct
++{
++    char extension[NAUTILUS_WIN32_ICON_EXTENSION_MAX + 1];
++    unsigned pixels;
++    int logical_size;
++    guint64 last_used;
++    gboolean finished;
++    GdkPaintable *paintable;
++    GPtrArray *watchers;
++} IconEntry;
++
++/* All cache state and GTK objects are confined to the GTK main context.
++ * Only extension lookup and raw Win32 pixel acquisition run on workers. */
++static GHashTable *entries;
++static GQueue pending = G_QUEUE_INIT;
++static guint in_flight;
++static guint64 use_counter;
++
++static void start_pending (void);
++
++static void
++watcher_free (gpointer data)
++{
++    GWeakRef *ref = data;
++    g_weak_ref_clear (ref);
++    g_free (ref);
++}
++
++static void
++entry_free (gpointer data)
++{
++    IconEntry *entry = data;
++    g_clear_object (&entry->paintable);
++    g_clear_pointer (&entry->watchers, g_ptr_array_unref);
++    g_free (entry);
++}
++
++static void
++watch_file (IconEntry *entry, NautilusFile *file)
++{
++    for (guint i = 0; i < entry->watchers->len;)
++    {
++        GWeakRef *ref = g_ptr_array_index (entry->watchers, i);
++        g_autoptr (GObject) target = g_weak_ref_get (ref);
++        if (target == G_OBJECT (file))
++            return;
++        if (!target)
++            g_ptr_array_remove_index_fast (entry->watchers, i);
++        else
++            i++;
++    }
++    if (entry->watchers->len >= WATCHER_LIMIT)
++        return;
++    GWeakRef *ref = g_new0 (GWeakRef, 1);
++    g_weak_ref_init (ref, G_OBJECT (file));
++    g_ptr_array_add (entry->watchers, ref);
++}
++
++static void
++load_icon (GTask *task,
++           gpointer source_object,
++           gpointer task_data,
++           GCancellable *cancellable)
++{
++    (void) source_object;
++    (void) cancellable;
++    const IconEntry *entry = task_data;
++    uint8_t *pixels = nautilus_win32_icon_load (entry->extension, entry->pixels);
++    g_task_return_pointer (task, pixels, free);
++}
++
++static void
++icon_loaded (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++    (void) object;
++    IconEntry *entry = user_data;
++    uint8_t *pixels = g_task_propagate_pointer (G_TASK (result), NULL);
++    if (pixels)
++    {
++        gsize stride = (gsize) entry->pixels * 4;
++        g_autoptr (GBytes) bytes = g_bytes_new_with_free_func (
++            pixels, stride * entry->pixels, free, pixels);
++        g_autoptr (GdkTexture) texture = gdk_memory_texture_new (
++            (int) entry->pixels, (int) entry->pixels,
++            GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, stride);
++        g_autoptr (GtkSnapshot) snapshot = gtk_snapshot_new ();
++        gdk_paintable_snapshot (GDK_PAINTABLE (texture), GDK_SNAPSHOT (snapshot),
++                                entry->logical_size, entry->logical_size);
++        entry->paintable = gtk_snapshot_to_paintable (snapshot, NULL);
++    }
++
++    /* Remove the waiter list before emitting signals: a changed handler can
++     * request another icon and evict this now-complete entry. */
++    g_autoptr (GPtrArray) watchers = g_steal_pointer (&entry->watchers);
++    gboolean have_icon = entry->paintable != NULL;
++    if (have_icon)
++        g_debug ("Windows association icon ready: %s (%u px)", entry->extension, entry->pixels);
++    entry->finished = TRUE;
++    in_flight--;
++    start_pending ();
++
++    if (have_icon)
++    {
++        for (guint i = 0; i < watchers->len; i++)
++        {
++            GWeakRef *ref = g_ptr_array_index (watchers, i);
++            g_autoptr (GObject) file = g_weak_ref_get (ref);
++            if (file && !nautilus_file_is_gone (NAUTILUS_FILE (file)))
++                nautilus_file_changed (NAUTILUS_FILE (file));
++        }
++    }
++}
++
++static void
++start_pending (void)
++{
++    while (in_flight < WORKER_LIMIT && !g_queue_is_empty (&pending))
++    {
++        IconEntry *entry = g_queue_pop_head (&pending);
++        g_autoptr (GTask) task = g_task_new (NULL, NULL, icon_loaded, entry);
++        g_task_set_task_data (task, entry, NULL);
++        in_flight++;
++        g_task_run_in_thread (task, load_icon);
++    }
++}
++
++static gboolean
++make_room (void)
++{
++    if (g_hash_table_size (entries) < CACHE_LIMIT)
++        return TRUE;
++    GHashTableIter iter;
++    gpointer key, value, oldest_key = NULL;
++    guint64 oldest = G_MAXUINT64;
++
++    g_hash_table_iter_init (&iter, entries);
++    while (g_hash_table_iter_next (&iter, &key, &value))
++    {
++        IconEntry *entry = value;
++        if (entry->finished && entry->last_used < oldest)
++        {
++            oldest = entry->last_used;
++            oldest_key = key;
++        }
++    }
++    return oldest_key && g_hash_table_remove (entries, oldest_key);
++}
++
++GdkPaintable *
++nautilus_win32_type_icon_lookup (NautilusFile *file, int size, int scale)
++{
++    if (size <= 0 || size > NAUTILUS_WIN32_ICON_MAX_SIZE || scale <= 0 || scale > 8 ||
++        !nautilus_file_is_regular_file (file) || nautilus_file_is_in_trash (file))
++        return NULL;
++
++    g_autoptr (GFile) location = nautilus_file_get_location (file);
++    if (!location || !g_file_is_native (location))
++        return NULL;
++
++    char extension[NAUTILUS_WIN32_ICON_EXTENSION_MAX + 1] = {0};
++    if (!nautilus_win32_icon_extension (nautilus_file_get_name (file), extension))
++        return NULL;
++
++    unsigned pixels = (unsigned) MIN (size * scale, NAUTILUS_WIN32_ICON_MAX_SIZE);
++    g_autofree char *key = g_strdup_printf ("%s:%d:%u", extension, size, pixels);
++    if (!entries)
++        entries = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, entry_free);
++
++    IconEntry *entry = g_hash_table_lookup (entries, key);
++    if (entry)
++    {
++        entry->last_used = ++use_counter;
++        if (entry->finished)
++            return entry->paintable ? g_object_ref (entry->paintable) : NULL;
++        watch_file (entry, file);
++        return NULL;
++    }
++
++    if (g_queue_get_length (&pending) >= QUEUE_LIMIT || !make_room ())
++        return NULL;
++    entry = g_new0 (IconEntry, 1);
++    g_strlcpy (entry->extension, extension, sizeof entry->extension);
++    entry->pixels = pixels;
++    entry->logical_size = size;
++    entry->last_used = ++use_counter;
++    entry->watchers = g_ptr_array_new_with_free_func (watcher_free);
++    watch_file (entry, file);
++    g_hash_table_insert (entries, g_steal_pointer (&key), entry);
++    g_queue_push_tail (&pending, entry);
++    start_pending ();
++    return NULL;
++}
+diff --git a/src/meson.build b/src/meson.build
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -303,6 +303,10 @@
+   libnautilus_sources += [
+     'nautilus-tag-manager-win32.c',
+     'nautilus-localsearch-utilities-win32.c',
++    'nautilus-win32-type-icon.c',
++    'nautilus-win32-type-icon.h',
++    'nautilus-win32-type-icon-cache.c',
++    'nautilus-win32-type-icon-cache.h',
+     'nautilus-win32-star-store.c',
+     'nautilus-win32-star-store.h',
+   ]
+diff --git a/src/nautilus-file.c b/src/nautilus-file.c
+--- a/src/nautilus-file.c
++++ b/src/nautilus-file.c
+@@ -58,6 +58,9 @@
+ #include "nautilus-filename-utilities.h"
+ #include "nautilus-global-preferences.h"
+ #include "nautilus-icon-info.h"
++#ifdef G_OS_WIN32
++#include "nautilus-win32-type-icon-cache.h"
++#endif
+ #include "nautilus-metadata.h"
+ #include "nautilus-mime-actions.h"
+ #include "nautilus-module.h"
+@@ -4805,6 +4808,12 @@
+         paintable = nautilus_file_get_thumbnail_icon (file, size, scale, flags);
+     }
+ 
++#ifdef G_OS_WIN32
++    if (paintable == NULL)
++        paintable = nautilus_win32_type_icon_lookup (file, size, scale);
++#endif
++
++
+     if (paintable == NULL)
+     {
+         g_autoptr (GIcon) gicon = nautilus_file_get_gicon (file, flags);
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -110,6 +110,7 @@
+     cc.find_library('ole32'),
+     cc.find_library('propsys'),
+     cc.find_library('uuid'),
++    cc.find_library('user32'),
+     cc.find_library('gdi32'),
+   ]
+ endif
