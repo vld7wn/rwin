@@ -204,7 +204,7 @@ matches SHA-256 `55daa6cb52c525f69a26d9eceb9999b4b29ec851dcc629b310f85ac9c8415f4
 and all 838 internal hashes. First launch without MSYS2 downloads 74 exact
 official packages (~166 MiB); this is not yet a signed standalone release.
 
-## Stage 33 — Windows association type icons (CI candidate)
+## Stage 33 — Windows association type icons (verified CI)
 
 Patch 0032 requests Shell association icons for a bounded set of Windows-specific
 file types and Office formats, using only synthetic extension names and
@@ -219,6 +219,18 @@ requires EXE and DOCX association icons in the GTK cache, both with installed
 runtime and clean user-local runtime. No file is launched or modified.
 Embedded per-executable icons, shortcut target resolution, association-change
 refresh, high-DPI visual acceptance and real-PC performance remain open.
-This candidate was prepared after the Fedora connection was lost; CI rather
-than a local compilation must establish native availability. Do not treat
-it as verified before the new CI succeeds.
+Both jobs of CI 53267382802 succeeded at commit 9dded619562dce5c23fe51e7486c577fc241250c.
+Real-PC acceptance remains open.
+
+
+## Stage 34 — first-run runtime compatibility fix (CI pending)
+
+Real-PC launch of stage 32 failed extracting 465 iso-codes locale aliases
+with Windows tar `Invalid argument`; all 465 names match legacy translation
+aliases in the exact verified ZIP and each canonical translation is present.
+The planner excludes these archive links from tar lists and records their
+canonical source paths; the launcher creates ordinary byte copies after all
+verified package downloads, before DLL/hash and cache checks. No privilege
+change or execution-policy change. Native CI now verifies actual copy bytes
+and non-reparse attributes and provisions in a Unicode path with spaces.
+The new end-to-end Windows check and real-PC launch are pending.

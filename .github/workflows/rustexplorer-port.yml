@@ -183,14 +183,14 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          cp -a _rustexplorer-linked-preview '_rustexplorer-local runtime smoke'
+          cp -a _rustexplorer-linked-preview '_rustexplorer-local runtime проверка'
           powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/test-local-runtime.ps1)" \
-            -Preview "$(cygpath -w '_rustexplorer-local runtime smoke')"
+            -Preview "$(cygpath -w '_rustexplorer-local runtime проверка')"
           mkdir -p _rustexplorer-logs/local-runtime
           powershell.exe -NoProfile -File "$(cygpath -w ports/nautilus/tools/smoke-window.ps1)" \
-            -Preview "$(cygpath -w '_rustexplorer-local runtime smoke')" \
+            -Preview "$(cygpath -w '_rustexplorer-local runtime проверка')" \
             -Logs "$(cygpath -w _rustexplorer-logs/local-runtime)" \
-            -Runtime "$(cygpath -w '_rustexplorer-local runtime smoke/runtime/ucrt64')" -Language ru
+            -Runtime "$(cygpath -w '_rustexplorer-local runtime проверка/runtime/ucrt64')" -Language ru
       - name: Preserve linked development snapshot (not a release)
         if: always()
         uses: actions/upload-artifact@v4

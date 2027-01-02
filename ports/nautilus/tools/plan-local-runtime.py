@@ -17,6 +17,11 @@ HEX = re.compile(r'[0-9a-f]{64}')
 HELPERS = {'glib-compile-schemas.exe', 'gdk-pixbuf-query-loaders.exe', 'gio-querymodules.exe',
            'update-mime-database.exe', 'gtk4-update-icon-cache.exe', 'fc-cache.exe'}
 LIBDIRS = {'gdk-pixbuf-2.0', 'gio', 'gstreamer-1.0', 'glycin-loaders', 'glycin'}
+# Legacy iso-codes names are archive links, not independent translations.
+ISO_CODES = 'mingw-w64-ucrt-x86_64-iso-codes'
+ISO_ALIASES = {'iso_3166.mo': 'iso_3166-1.mo', 'iso_3166_2.mo': 'iso_3166-2.mo',
+               'iso_639.mo': 'iso_639-2.mo', 'iso_639_3.mo': 'iso_639-3.mo',
+               'iso_639_5.mo': 'iso_639-5.mo'}
 SHAREDIRS = {'icons', 'mime', 'glib-2.0', 'locale', 'fontconfig', 'fonts', 'gstreamer-1.0',
              'glycin-loaders', 'glycin', 'themes', 'licenses', 'gtk-4.0', 'libadwaita', 'icu', 'pango'}
 
@@ -50,6 +55,27 @@ def wanted(name):
     if top == 'share':
         return parts[2] in SHAREDIRS
     return top in ('libexec', 'etc')
+
+
+def split_archive_files(package, files):
+    """Materialize known iso-codes links as normal files without elevation."""
+    if package != ISO_CODES:
+        return sorted(files), []
+    selected = set(files)
+    copies = []
+    for name in sorted(files):
+        p = validate_relative(name)
+        if (len(p.parts) != 6 or p.parts[:3] != ('ucrt64', 'share', 'locale') or
+                p.parts[4] != 'LC_MESSAGES' or p.name not in ISO_ALIASES):
+            continue
+        if not re.fullmatch(r'[A-Za-z0-9_@.-]+', p.parts[3]) or p.parts[3] in ('.', '..'):
+            raise ValueError(f'Unsupported locale identifier: {p.parts[3]}')
+        target = p.with_name(ISO_ALIASES[p.name]).as_posix()
+        if target not in selected:
+            raise ValueError(f'Missing iso-codes canonical translation: {target}')
+        copies.append((target, name))
+    aliases = {alias for _, alias in copies}
+    return sorted(selected - aliases), copies
 
 
 def parse_plan(raw):
@@ -101,6 +127,7 @@ def plan(preview, runtime, audit):
     out.mkdir()
     all_files = set()
     downloads = []
+    copy_aliases = []
     total = 0
     for name, version, filename, digest, size in rows:
         actual = run('pacman', '-Q', name).split(maxsplit=1)[1]
@@ -120,7 +147,9 @@ def plan(preview, runtime, audit):
             if f.casefold() in all_files:
                 raise ValueError(f'Case-insensitive duplicate runtime file: {f}')
             all_files.add(f.casefold())
-        (out / (name + '.txt')).write_bytes(('\n'.join(sorted(files)) + '\n').encode('utf-8'))
+        extract, aliases = split_archive_files(name, files)
+        copy_aliases.extend(aliases)
+        (out / (name + '.txt')).write_bytes(('\n'.join(extract) + '\n').encode('utf-8'))
         downloads.append(f'{name}|{filename}|{digest}|{size}')
         total += size
     required = {'ucrt64/bin/' + f['file'].lower() for f in info['files'] if f['origin'] == 'ucrt64'}
@@ -128,6 +157,7 @@ def plan(preview, runtime, audit):
                  'ucrt64/bin/glib-compile-schemas.exe', 'ucrt64/bin/update-mime-database.exe'}
     if not required <= all_files:
         raise ValueError(f'Runtime file plan incomplete: {sorted(required - all_files)}')
+    (preview / 'runtime-copy-aliases.txt').write_bytes(''.join(f'{src}|{dst}\n' for src, dst in copy_aliases).encode('ascii'))
     (preview / 'runtime-downloads.txt').write_text('\n'.join(downloads) + '\n', encoding='ascii')
     (preview / 'runtime-download-size.txt').write_text(str((total + 1024**2 - 1) // 1024**2) + '\n', encoding='ascii')
     (preview / 'runtime-dll-sha256.txt').write_text(''.join(f"{f['sha256']}|{f['file']}\n" for f in info['files'] if f['origin'] == 'ucrt64'), encoding='ascii')
@@ -139,7 +169,8 @@ def plan(preview, runtime, audit):
                 'Do not delete or move the runtime subfolder separately. If URLs expire, request a newer CI build.\n'
                 'Runtime packages are downloaded directly by the user from repo.msys2.org; none are redistributed in this ZIP.\n')
     seal_manifest(preview)
-    print(f'Local runtime plan: {len(downloads)} official packages, {len(all_files)} selected files, {total} download bytes.')
+    print(f'Local runtime plan: {len(downloads)} official packages, {len(all_files)} selected files, '
+          f'{len(copy_aliases)} ordinary-file aliases, {total} download bytes.')
 
 
 def main():

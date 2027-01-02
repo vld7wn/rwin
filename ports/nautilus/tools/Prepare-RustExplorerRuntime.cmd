@@ -12,6 +12,7 @@ if exist "%UCRT%\.rustexplorer-runtime-ready" exit /b 0
 if exist "%DEST%" goto occupied
 if not exist "%ROOT%runtime-downloads.txt" goto invalid
 if not exist "%ROOT%runtime-dll-sha256.txt" goto invalid
+if not exist "%ROOT%runtime-copy-aliases.txt" goto invalid
 if not exist "%ROOT%runtime-download-size.txt" goto invalid
 if not exist "%SYSTEMBIN%\curl.exe" goto missing_tools
 if not exist "%SYSTEMBIN%\tar.exe" goto missing_tools
@@ -32,6 +33,11 @@ for /f "usebackq tokens=1-4 delims=|" %%A in ("%ROOT%runtime-downloads.txt") do 
     call :fetch "%%A" "%%B" "%%C" "%%D"
     if errorlevel 1 goto fail
 )
+rem Copy legacy translation aliases as ordinary files (no symlink capability).
+set "RE_ALIAS_MANIFEST=%ROOT%runtime-copy-aliases.txt"
+set "RE_ALIAS_ROOT=%DEST%"
+"%PS%" -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $map=@{'iso_3166.mo'='iso_3166-1.mo';'iso_3166_2.mo'='iso_3166-2.mo';'iso_639.mo'='iso_639-2.mo';'iso_639_3.mo'='iso_639-3.mo';'iso_639_5.mo'='iso_639-5.mo'}; $seen=@{}; $n=0; foreach($line in [IO.File]::ReadAllLines($env:RE_ALIAS_MANIFEST)) { $p=$line.Split('|'); if($p.Length -ne 2 -or $p[1] -cnotmatch '^(ucrt64/share/locale/([A-Za-z0-9_@.-]+)/LC_MESSAGES/)(iso_[A-Za-z0-9_]+\.mo)$') { throw 'Invalid locale alias entry' }; $dir=$Matches[1]; $loc=$Matches[2]; $alias=$Matches[3]; if($loc -eq '.' -or $loc -eq '..' -or -not $map.ContainsKey($alias) -or $p[0] -cne ($dir+$map[$alias]) -or $seen.ContainsKey($p[1])) { throw 'Invalid or duplicate locale alias mapping' }; $seen[$p[1]]=$true; $src=Join-Path $env:RE_ALIAS_ROOT ($p[0].Replace('/','\')); $dst=Join-Path $env:RE_ALIAS_ROOT ($p[1].Replace('/','\')); $item=Get-Item -LiteralPath $src; if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Expected an ordinary translation file' }; [IO.File]::Copy($src,$dst,$false); $n++ }; Write-Host ('Created '+$n+' ordinary translation alias files.')"
+if errorlevel 1 goto fail
 rem Verify the actual runtime DLLs against those used to link the CI build.
 set "RE_HASH_LIST=%ROOT%runtime-dll-sha256.txt"
 set "RE_HASH_DIR=%UCRT%\bin"

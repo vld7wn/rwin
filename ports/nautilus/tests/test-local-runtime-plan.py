@@ -29,6 +29,27 @@ class PlanTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=p):
                 plan.wanted(p)
 
+    def test_iso_aliases_are_copies_not_tar_entries(self):
+        base = 'ucrt64/share/locale/ru/LC_MESSAGES/'
+        files = [base + n for n in ('iso_3166.mo', 'iso_3166-1.mo', 'iso_639_3.mo', 'iso_639-3.mo', 'iso_4217.mo')]
+        extract, copies = plan.split_archive_files(plan.ISO_CODES, files)
+        self.assertEqual(extract, sorted([base + n for n in ('iso_3166-1.mo', 'iso_639-3.mo', 'iso_4217.mo')]))
+        self.assertEqual(copies, [(base+'iso_3166-1.mo', base+'iso_3166.mo'), (base+'iso_639-3.mo', base+'iso_639_3.mo')])
+        self.assertEqual(set(extract) | {dst for _, dst in copies}, set(files))
+
+    def test_iso_alias_requires_canonical(self):
+        with self.assertRaises(ValueError):
+            plan.split_archive_files(plan.ISO_CODES, ['ucrt64/share/locale/ru/LC_MESSAGES/iso_639.mo'])
+
+    def test_iso_aliases_only_for_iso_codes(self):
+        files = ['ucrt64/share/locale/ru/LC_MESSAGES/iso_639.mo']
+        self.assertEqual(plan.split_archive_files('other-package', files), (files, []))
+
+    def test_iso_alias_paths_validated(self):
+        for locale in ('..', 'ru space'):
+            with self.assertRaises(ValueError):
+                plan.split_archive_files(plan.ISO_CODES, [f'ucrt64/share/locale/{locale}/LC_MESSAGES/iso_639.mo'])
+
     def test_reject_bad_package(self):
         good = 'mingw-w64-ucrt-x86_64-gtk4|4.24.2-1|mingw-w64-ucrt-x86_64-gtk4-4.24.2-1-any.pkg.tar.zst|' + 'a'*64 + '|1000|ucrt64'
         self.assertEqual(len(plan.parse_plan(good)), 1)

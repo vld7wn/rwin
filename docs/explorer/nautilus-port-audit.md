@@ -535,3 +535,26 @@ upstream Meson options; Windows configure ещё не делался.
 - New hunks inspected against the reconstructed target files after all 31
   preceding patches. Fedora disconnected before local build of this stage;
   do not call it a verified milestone until the new CI passes.
+
+
+## Stage 33 — verified CI 53267382802
+
+Both jobs succeeded at `9dded619562dce5c23fe51e7486c577fc241250c`, including
+native Shell icon tests and icon-cache GUI smoke with a clean local runtime.
+Actual Fedora clone subsequently fast-forwarded to the same commit, retaining
+the existing prepared source as untracked. No real-PC success inferred.
+
+## Stage 34 — real-PC first-run failure recovery (pending CI)
+
+The stage 32 user log contains 465 `tar.exe` invalid-argument errors, all in
+iso-codes legacy locale aliases. Comparing the exact stage 32 artifact shows
+1174 selected iso-codes entries: 709 ordinary extraction targets and 465
+aliases, each with a matching canonical translation in the same list. This
+is consistent with archive-link creation failing on the Windows machine, not
+a DLL download/hash failure. The installer will materialize aliases as
+ordinary files, preserving translations and retaining archive and DLL checks.
+Portable regression tests assert exact partition, missing canonical rejection,
+package isolation and unsafe path rejection. CI now uses a Unicode + space
+preview directory and checks alias bytes and absence of reparse points.
+Windows runner privileges and real user account are not identical; wait for
+native CI and real-PC retest before claiming comprehensive first-run success.
