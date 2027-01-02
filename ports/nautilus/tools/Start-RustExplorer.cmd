@@ -5,7 +5,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 set "ROOT=%~dp0"
 set "RUNTIME=%RUSTEXPLORER_UCRT64%"
 if not defined RUNTIME if exist "%ROOT%runtime\ucrt64\.rustexplorer-runtime-ready" set "RUNTIME=%ROOT%runtime\ucrt64"
-if not defined RUNTIME if exist "%SystemDrive%\msys64\ucrt64\bin\libgtk-4-1.dll" set "RUNTIME=%SystemDrive%\msys64\ucrt64"
+if not defined RUNTIME if not exist "%ROOT%runtime-offline.txt" if not exist "%ROOT%runtime-bundled\" if exist "%SystemDrive%\msys64\ucrt64\bin\libgtk-4-1.dll" set "RUNTIME=%SystemDrive%\msys64\ucrt64"
 if not exist "%ROOT%bin\RustExplorer.exe" goto missing_app
 if not exist "%ROOT%runtime-dlls.txt" goto missing_inventory
 if not exist "%ROOT%share\glib-2.0\schemas\gschemas.compiled" goto missing_app

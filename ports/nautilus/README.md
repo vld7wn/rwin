@@ -245,3 +245,18 @@ an ASCII-relative command-line path from the native current directory for
 legacy tools and emits cache-generation progress. Hash verification and the
 no-elevation policy remain unchanged. The full Unicode path CI gate stays
 mandatory; do not infer a real-PC launch from compilation alone.
+
+
+## Stage 36 — offline runtime edition (CI pending)
+
+User confirmed the stage 35 preview opened on a real Windows VM after placing
+it on C:. The corporate test machine restricts Internet access. The offline
+edition retains the exact 74 verified UCRT64 package archives alongside the
+preview, not a global MSYS2 installation or development toolchain. A marker
+selects bundled-only extraction and SHA-256 checks: no HTTPS fallback on missing
+or damaged archives, no elevation, same Unicode-safe helper paths. A dedicated
+clean Windows CI replays the verified stage 35 binary, tests a missing archive,
+then provisions with invalid process-local HTTP(S) proxies and checks all 74
+local package reads and a responsive GTK window. Original package metadata and
+license files remain in the archives, and source identities/links are recorded.
+This is a user-private test package, not an assertion of cleared public distribution.

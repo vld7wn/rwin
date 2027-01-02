@@ -1,10 +1,13 @@
 @echo off
 rem SPDX-License-Identifier: GPL-3.0-or-later
-rem First-run download only: official packages, pinned SHA-256, local folder.
+rem First-run local packages or official downloads, pinned SHA-256, local folder.
 setlocal EnableExtensions DisableDelayedExpansion
 set "ROOT=%~dp0"
 set "DEST=%ROOT%runtime"
 set "IN_RUNTIME="
+set "OFFLINE="
+if exist "%ROOT%runtime-offline.txt" set "OFFLINE=1"
+if exist "%ROOT%runtime-bundled\" set "OFFLINE=1"
 set "UCRT=%DEST%\ucrt64"
 set "SYSTEMBIN=%SystemRoot%\System32"
 set "PATH=%SYSTEMBIN%;%SystemRoot%"
@@ -15,16 +18,25 @@ if not exist "%ROOT%runtime-downloads.txt" goto invalid
 if not exist "%ROOT%runtime-dll-sha256.txt" goto invalid
 if not exist "%ROOT%runtime-copy-aliases.txt" goto invalid
 if not exist "%ROOT%runtime-download-size.txt" goto invalid
-if not exist "%SYSTEMBIN%\curl.exe" goto missing_tools
+if not defined OFFLINE if not exist "%SYSTEMBIN%\curl.exe" goto missing_tools
 if not exist "%SYSTEMBIN%\tar.exe" goto missing_tools
 if not exist "%PS%" goto missing_tools
 set /p "SIZE_MB=" < "%ROOT%runtime-download-size.txt"
 echo RustExplorer needs its local GTK/UCRT64 runtime.
-echo Official MSYS2 packages: approximately %SIZE_MB% MiB via HTTPS.
+if defined OFFLINE (
+  echo Offline edition: using bundled official MSYS2 packages. No Internet download.
+) else (
+  echo Official MSYS2 packages: approximately %SIZE_MB% MiB via HTTPS.
+)
 echo Files are verified by SHA-256. No administrator or system installation.
 echo Destination: "%DEST%"
 if /i "%~1"=="--yes" goto begin
+if defined OFFLINE goto choose_offline
 "%SYSTEMBIN%\choice.exe" /c YN /n /m "Download and prepare now? [Y/N] "
+goto answer
+:choose_offline
+"%SYSTEMBIN%\choice.exe" /c YN /n /m "Prepare bundled runtime now? [Y/N] "
+:answer
 if errorlevel 2 exit /b 10
 if not errorlevel 1 exit /b 10
 :begin
@@ -93,14 +105,26 @@ set "RE_EXPECT_SIZE=%~4"
 set "RE_HASH_PATH=%DEST%\downloads\%FILENAME%"
 set "FILELIST=..\runtime-file-lists\%PACKAGE%.txt"
 if not exist "%FILELIST%" exit /b 1
+if defined OFFLINE goto use_bundle
+set "EXTRACT_PATH=downloads\%FILENAME%"
 echo Downloading %PACKAGE% ...
 "%SYSTEMBIN%\curl.exe" --fail --location --proto "=https" --proto-redir "=https" --retry 2 --connect-timeout 20 --max-time 300 --output "downloads\%FILENAME%" "https://repo.msys2.org/mingw/ucrt64/%FILENAME%"
 if errorlevel 1 exit /b 1
+goto verify_package
+:use_bundle
+set "RE_HASH_PATH=%ROOT%runtime-bundled\%FILENAME%"
+set "EXTRACT_PATH=..\runtime-bundled\%FILENAME%"
+if not exist "%RE_HASH_PATH%" (
+  echo Missing bundled package: %PACKAGE%. Extract the complete offline ZIP.
+  exit /b 1
+)
+echo Using bundled package %PACKAGE% ...
+:verify_package
 "%PS%" -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; if((Get-Item -LiteralPath $env:RE_HASH_PATH).Length -ne [long]$env:RE_EXPECT_SIZE -or (Get-FileHash -LiteralPath $env:RE_HASH_PATH -Algorithm SHA256).Hash -ine $env:RE_HASH_EXPECTED) { throw 'Official package size or SHA-256 mismatch' }"
 if errorlevel 1 exit /b 1
-"%SYSTEMBIN%\tar.exe" -xf "downloads\%FILENAME%" -T "%FILELIST%"
+"%SYSTEMBIN%\tar.exe" -xf "%EXTRACT_PATH%" -T "%FILELIST%"
 if errorlevel 1 exit /b 1
-del /q "%RE_HASH_PATH%"
+if not defined OFFLINE del /q "%RE_HASH_PATH%"
 exit /b 0
 :fail
 if defined IN_RUNTIME popd
@@ -117,5 +141,5 @@ exit /b 12
 echo Missing runtime manifest. Extract the complete archive.
 exit /b 13
 :missing_tools
-echo Windows curl.exe, tar.exe or PowerShell is unavailable.
+echo Required Windows program is missing: tar.exe or PowerShell; curl.exe is needed only for online edition.
 exit /b 14

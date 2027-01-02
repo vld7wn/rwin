@@ -56,7 +56,7 @@ class PlanTests(unittest.TestCase):
         cmd = (TOOL.parent / 'Prepare-RustExplorerRuntime.cmd').read_text(encoding='ascii')
         self.assertIn(r'pushd "%DEST%" || goto fail', cmd)
         self.assertIn(r'set "FILELIST=..\runtime-file-lists\%PACKAGE%.txt"', cmd)
-        self.assertIn(r'tar.exe" -xf "downloads\%FILENAME%" -T "%FILELIST%"', cmd)
+        self.assertIn(r'tar.exe" -xf "%EXTRACT_PATH%" -T "%FILELIST%"', cmd)
         self.assertIn(r'--output "downloads\%FILENAME%"', cmd)
         self.assertIn(r'"ucrt64\bin\update-mime-database.exe" "ucrt64\share\mime"', cmd)
         self.assertIn('if defined IN_RUNTIME popd', cmd)

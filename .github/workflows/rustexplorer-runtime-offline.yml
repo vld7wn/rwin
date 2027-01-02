@@ -1,0 +1,84 @@
+name: RustExplorer - offline runtime bundle
+on:
+  push:
+    branches: [feature/rustexplorer-nautilus-51.2]
+    paths: ['.github/workflows/rustexplorer-runtime-offline.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  offline-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustexplorer-unicode-runtime-verified
+          path: _offline-preview
+          repository: vld7wn/rwin
+          run-id: 53298173546
+          github-token: ${{ github.token }}
+      - name: Test bundle planner and collect exact original official packages
+        shell: pwsh
+        run: |
+          python ports/nautilus/tests/test-offline-runtime-bundle.py
+          if ($LASTEXITCODE -ne 0) { throw 'Bundle unit tests failed' }
+          python ports/nautilus/tools/bundle-offline-runtime.py --preview _offline-preview
+          if ($LASTEXITCODE -ne 0) { throw 'Offline bundle preparation failed' }
+      - name: Verify missing bundle package fails closed in an isolated fixture
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:HTTP_PROXY = 'http://127.0.0.1:1'
+          $env:HTTPS_PROXY = 'http://127.0.0.1:1'
+          $env:ALL_PROXY = 'http://127.0.0.1:1'
+          $env:NO_PROXY = ''
+          $root = (Resolve-Path '_offline-preview').Path
+          $fixture = Join-Path $PWD '_missing-offline-fixture'
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          foreach ($name in @('Prepare-RustExplorerRuntime.cmd','runtime-offline.txt','runtime-downloads.txt','runtime-dll-sha256.txt','runtime-copy-aliases.txt','runtime-download-size.txt','runtime-file-lists')) {
+            Copy-Item -Recurse -LiteralPath (Join-Path $root $name) -Destination $fixture
+          }
+          $out = & (Join-Path $fixture 'Prepare-RustExplorerRuntime.cmd') '--yes' 2>&1
+          $rc = $LASTEXITCODE
+          $out | Write-Host
+          if ($rc -ne 11 -or ($out -join "`n") -notmatch 'Missing bundled package:' -or ($out -join "`n") -match 'Downloading mingw-' -or (Test-Path -LiteralPath (Join-Path $fixture 'runtime'))) { throw 'Offline missing-package gate failed' }
+      - name: Prepare offline runtime and open real GTK UI with Internet proxy disabled
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:HTTP_PROXY = 'http://127.0.0.1:1'
+          $env:HTTPS_PROXY = 'http://127.0.0.1:1'
+          $env:ALL_PROXY = 'http://127.0.0.1:1'
+          $env:NO_PROXY = ''
+          $name = '_offline smoke ' + [char]0x0416 + [char]0x0438 + [char]0x0437 + [char]0x043D + [char]0x044C
+          Copy-Item -Recurse -LiteralPath '_offline-preview' -Destination $name
+          $preview = (Resolve-Path -LiteralPath $name).Path
+          $logs = Join-Path $PWD '_offline-logs'
+          New-Item -ItemType Directory -Path $logs | Out-Null
+          & 'ports/nautilus/tools/test-local-runtime.ps1' -Preview $preview *>&1 | Tee-Object -FilePath (Join-Path $logs 'bootstrap.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Offline local runtime test failed' }
+          $output = Get-Content -LiteralPath (Join-Path $logs 'bootstrap.log')
+          $packages = @(Get-Content -LiteralPath (Join-Path $preview 'runtime-downloads.txt')).Count
+          if (@($output | Select-String '^Using bundled package mingw-').Count -ne $packages -or ($output -join "`n") -match 'Downloading mingw-') { throw 'Offline mode did not consume the exact local package list' }
+          if (@(Get-ChildItem -LiteralPath (Join-Path $preview 'runtime-bundled') -File).Count -ne $packages) { throw 'Offline archive set was modified' }
+          & 'ports/nautilus/tools/smoke-window.ps1' -Preview $preview -Logs $logs -Runtime (Join-Path $preview 'runtime\ucrt64') -Language ru
+      - name: Preserve verified offline development ZIP
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustexplorer-offline-runtime-verified
+          path: _offline-preview/
+          include-hidden-files: true
+          compression-level: 1
+      - name: Preserve offline setup diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustexplorer-offline-runtime-diagnostics
+          path: _offline-logs/
+          if-no-files-found: warn

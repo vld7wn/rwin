@@ -575,3 +575,28 @@ and failure. Each post-download stage gets explicit diagnostic labels.
 A clean Windows replay of the exact stage 34 linked artifact with only the
 updated bootstrap, alongside the full native workflow, must pass before
 claiming Unicode first-run support. Real-PC acceptance is still pending.
+
+
+## Stage 35 — verified Unicode runtime replay
+
+CI 53298173546 passed clean Windows provisioning under a path containing both
+spaces and Cyrillic. All 465 copied aliases verified, GSettings/MIME/pixbuf cache
+preparation completed, both version launches exited 0, real GTK window became
+responsive in 802 ms with EXE/DOCX native type icons and closed normally. Exact
+artifact 18465544537, SHA-256 `a0bbc400084aeedb2a529843585104f744496317f882b5172a88ee2c6b2ed14e`,
+841/841 internal hashes verified on Fedora. User manually confirmed the preview
+opened in a Windows VM when placed on C:. Corporate machine acceptance remains
+open; user identified missing folders as ongoing functionality work.
+
+## Stage 36 — offline runtime bundle (CI pending)
+
+Corporate network restrictions motivate an offline preview containing original,
+byte-verified official MSYS2 package archives (74 packages, about 166 MiB) in
+`runtime-bundled`. Bootstrap selects bundled-only mode using an explicit marker
+or directory; missing/corrupt packages fail rather than contacting the Internet.
+Same package and DLL SHA-256 checks, no administrator privileges or system
+installation. A dedicated replay CI packages the verified stage 35 executable,
+tests offline missing-package failure, provisions in a Cyrillic directory with
+unusable proxy environment, asserts every package came from the local bundle,
+and checks GUI launch. Third-party source identities and licenses accompany the
+untouched package archives; public distribution still requires license review.
