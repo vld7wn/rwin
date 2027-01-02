@@ -214,6 +214,13 @@ pub fn process_action_allowed(key: ProcessKey, name: &str, own_pid: u32) -> bool
     !PROTECTED.iter().any(|entry| name.eq_ignore_ascii_case(entry))
 }
 
+/// On-demand, read-only path lookup on the exact selected process object.
+/// Never trusts a name, cached image path or a reused PID.
+#[cfg(windows)]
+pub fn selected_image_path(key: ProcessKey) -> Result<String, String> {
+    windows::selected_image_path(key)
+}
+
 /// Explicit single-process termination. Never used by polling or integration.
 /// Caller must obtain confirmation from the interactive user before calling.
 #[cfg(windows)]

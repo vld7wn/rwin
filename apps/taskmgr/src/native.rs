@@ -7,13 +7,14 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 use std::sync::{Arc,atomic::{AtomicUsize,AtomicBool,Ordering}};
 use rwin_platform::monitor::benchmark::{Benchmark, Report, self_counters};
-use rwin_platform::monitor::{Sampler, Snapshot, process_action_allowed, terminate_selected};
+use rwin_platform::monitor::{Sampler, Snapshot, ProcessKey, process_action_allowed, selected_image_path, terminate_selected};
 use rwin_platform::monitor::signatures::{SignatureMonitor,Notify};
 use rwin_ui::{Color, Motion, Quality, Theme, ThemeMode};
 use rwin_ui::glass::{GlassFrame, Panel};
 use rwin_ui::history::{HISTORY_LEN, History};
 mod glass_host;
 mod metadata;
+mod process_menu;
 use glass_host::{Canvas,Surface};
 use crate::view::{PollRate,ProcessMode,Tab,Caption, CAPTION_HEIGHT, CAPTION_BUTTON_WIDTH, Sort, View, display_name, caption_button, frame_hit};
 
@@ -83,6 +84,7 @@ unsafe extern "system" {
     fn DrawTextW(dc: Handle, text: *const u16, count: i32, rect: *mut Rect, format: u32) -> i32;
     fn FillRect(dc: Handle, rect: *const Rect, brush: Handle) -> i32;
     fn ScreenToClient(hwnd: Handle, point: *mut Point) -> i32;
+    fn ClientToScreen(hwnd: Handle, point: *mut Point) -> i32;
     fn IsZoomed(hwnd: Handle) -> i32;
     fn IsIconic(hwnd:Handle)->i32;
     fn MonitorFromWindow(hwnd: Handle, flags: u32) -> Handle;
@@ -136,6 +138,7 @@ const WM_ENTERSIZEMOVE: u32 = 0x0231;
 const WM_EXITSIZEMOVE: u32 = 0x0232;
 const WM_CAPTURECHANGED: u32 = 0x0215;
 const WM_LBUTTONUP: u32 = 0x0202;
+const WM_CONTEXTMENU: u32 = 0x007b;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_CHAR: u32 = 0x0102;
 const WM_TIMER: u32 = 0x0113;
@@ -224,6 +227,7 @@ struct State {
     pressed: Option<Action>,
     action_status: Option<String>,
     confirming: bool,
+    menu_active: bool,
     measurement: Option<Measurement>,
     benchmark_report: Option<Report>,
     benchmark_note: Option<String>,
@@ -235,7 +239,7 @@ impl State {
             fonts: Fonts::new(), timer_running: false, poll_rate:PollRate::default(),last_history:None, width: 900, height: 640,
             error: None, pending_surrogate: None, wheel_remainder: 0,
             cpu_history: History::default(), memory_history: History::default(),
-            resizing: false, maximized: false, pressed: None, action_status: None, confirming: false,
+            resizing: false, maximized: false, pressed: None, action_status: None, confirming: false, menu_active: false,
             measurement: None, benchmark_report: None, benchmark_note: None }
     }
     fn table_y(&self)->i32 {if self.tab==Tab::Details {80} else {214}}
@@ -517,7 +521,7 @@ impl State {
         self.refresh_view();
     }
     fn can_terminate(&self) -> bool {
-        self.tab.is_list() && self.error.is_none() && !self.confirming && self.view.selected_row(&self.snapshot.processes)
+        self.tab.is_list() && self.error.is_none() && !self.confirming && !self.menu_active && self.view.selected_row(&self.snapshot.processes)
             .and_then(|row| row.key.map(|key| process_action_allowed(key, &row.name, std::process::id())))
             .unwrap_or(false)
     }
@@ -927,10 +931,17 @@ fn with_state<R>(f: impl FnOnce(&mut State)->R) -> Option<R> {
     STATE.with(|slot| slot.try_borrow_mut().ok().and_then(|mut slot| slot.as_mut().map(f)))
 }
 fn confirm_termination(hwnd: Handle) {
+    confirm_termination_key(hwnd, None);
+}
+fn confirm_termination_key(hwnd: Handle, expected: Option<ProcessKey>) {
     let candidate = with_state(|s| {
         if !s.can_terminate() {return None;}
         let row=s.view.selected_row(&s.snapshot.processes)?;
-        let result=Some((row.key?,row.name.clone()));
+        let key = row.key?;
+        // A popup can run a nested message loop while the list changes.
+        // Never reinterpret its command as a request for a different row.
+        if expected.is_some_and(|wanted| wanted != key) { return None; }
+        let result=Some((key,row.name.clone()));
         s.cancel_benchmark("запрошено завершение процесса");
         s.confirming=true;
         result
@@ -952,6 +963,94 @@ fn confirm_termination(hwnd: Handle) {
         if let Some(status)=status {s.action_status=Some(status);s.refresh();}
         s.invalidate(hwnd);
     });
+}
+fn show_process_menu(hwnd: Handle, lp: Lparam) -> bool {
+    use process_menu::Command;
+    let keyboard = lp == -1;
+    let mut point = Point { x: (lp&0xffff) as i16 as i32, y: ((lp>>16)&0xffff) as i16 as i32 };
+    let mut screen = point;
+    if !keyboard {
+        // SAFETY: WM_CONTEXTMENU supplied signed screen coordinates; live HWND.
+        if unsafe { ScreenToClient(hwnd, &mut point) } == 0 { return false; }
+    }
+    let candidate = with_state(|s| {
+        if !s.tab.is_list() || s.error.is_some() || s.confirming || s.menu_active || s.visible() == 0 {
+            return None;
+        }
+        let visible = s.visible();
+        if keyboard {
+            let key = s.view.selected?;
+            if !s.view.focus_key(key, &s.snapshot.processes, visible) { return None; }
+            let pos = s.view.position_of(key, &s.snapshot.processes)?.checked_sub(s.view.offset)?;
+            if pos >= visible { return None; }
+            screen = Point { x: MARGIN + 24, y: s.rows_y() + pos as i32 * s.row_height() + s.row_height() / 2 };
+            // SAFETY: valid client point, writable output, live owner HWND.
+            if unsafe { ClientToScreen(hwnd, &mut screen) } == 0 { return None; }
+        } else {
+            if !(MARGIN..s.width-MARGIN).contains(&point.x) || point.y < s.rows_y() { return None; }
+            let line = ((point.y - s.rows_y()) / s.row_height()) as usize;
+            if line >= visible { return None; }
+            if s.view.synthetic(s.view.offset.saturating_add(line)) { return None; }
+            s.view.select_line(line, &s.snapshot.processes);
+        }
+        let row = s.view.selected_row(&s.snapshot.processes)?;
+        let candidate = (row.key?, row.name.clone(), s.tab != Tab::Details, s.can_terminate());
+        s.menu_active = true;
+        s.cancel_benchmark("открыто меню процесса");
+        s.action_status = None;
+        s.invalidate(hwnd);
+        Some(candidate)
+    }).flatten();
+    let Some((key, name, details, terminate)) = candidate else { return false; };
+    // Menu selection may reenter the window proc. No borrowed state across it.
+    let command = process_menu::choose(hwnd, screen, details, terminate);
+    with_state(|s| { s.menu_active = false; });
+    let Some(command) = command else { return true; };
+    let still_listed = with_state(|s| s.error.is_none() && s.snapshot.processes.iter().any(|r| r.key == Some(key)))
+        .unwrap_or(false);
+    if !still_listed {
+        with_state(|s| { s.action_status = Some("Процесс больше недоступен".into()); s.invalidate(hwnd); });
+        return true;
+    }
+    if command == Command::Terminate {
+        confirm_termination_key(hwnd, Some(key));
+        return true;
+    }
+    if command == Command::Details {
+        with_state(|s| {
+            s.choose_tab(Tab::Details);
+            let visible = s.visible();
+            let mut found = s.error.is_none() && s.view.focus_key(key, &s.snapshot.processes, visible);
+            // Overview's friendly names can differ from raw executable names.
+            // Only clear a query when it hides the very process requested.
+            if !found && !s.view.query.is_empty() && s.error.is_none()
+                && s.snapshot.processes.iter().any(|r| r.key == Some(key)) {
+                s.view.query.clear();
+                s.refresh_view();
+                found = s.view.focus_key(key, &s.snapshot.processes, visible);
+            }
+            s.action_status = Some(if found { format!("Подробности PID {}", key.pid) } else { "Процесс больше недоступен".into() });
+            s.enrich();
+            s.invalidate(hwnd);
+        });
+        return true;
+    }
+    // Clipboard/shell actions can dispatch messages, so execute them without
+    // borrowing State. Read file paths only at explicit user request.
+    let result: Result<&str, String> = match command {
+        Command::CopyPid => process_menu::copy_text(hwnd, &key.pid.to_string()).map(|()| "PID скопирован").map_err(str::to_owned),
+        Command::CopyName => process_menu::copy_text(hwnd, &name).map(|()| "Имя скопировано").map_err(str::to_owned),
+        Command::CopyPath => selected_image_path(key).and_then(|path| process_menu::copy_text(hwnd, &path).map(|()| "Путь скопирован").map_err(str::to_owned)),
+        Command::Location | Command::Properties => selected_image_path(key).and_then(|path|
+            process_menu::shell_action(hwnd, &path, command == Command::Properties)
+                .map(|()| "Действие передано Windows").map_err(str::to_owned)),
+        _ => unreachable!(),
+    };
+    with_state(|s| {
+        s.action_status = Some(match result { Ok(status) => status.into(), Err(err) => format!("Не выполнено: {err}") });
+        s.invalidate(hwnd);
+    });
+    true
 }
 fn perform_action(hwnd:Handle,action:Action) {
     match action {
@@ -1120,6 +1219,12 @@ fn dispatch(hwnd:Handle,msg:u32,wp:Wparam,lp:Lparam)->Lresult {
             }
         }
         WM_CHAR => { with_state(|s| { s.stream_char(wp as u16); s.enrich();s.invalidate(hwnd); }); 0 }
+        WM_CONTEXTMENU => {
+            if show_process_menu(hwnd, lp) { 0 } else {
+                // SAFETY: preserve the default system menu on non-client areas.
+                unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+            }
+        }
         WM_LBUTTONDOWN => {
             let x=(lp&0xffff) as i16 as i32; let y=((lp>>16)&0xffff) as i16 as i32;
             let captured=with_state(|s| {

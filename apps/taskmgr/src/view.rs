@@ -339,6 +339,23 @@ impl View {
         let key = self.selected?;
         rows.iter().find(|row| row.key == Some(key))
     }
+    /// Find a real row by identity, not by PID or a synthetic group/section.
+    pub fn position_of(&self, key: ProcessKey, rows: &[ProcessRow]) -> Option<usize> {
+        self.indices.iter().enumerate().position(|(pos, &i)| {
+            !self.synthetic(pos) && rows.get(i).is_some_and(|r| r.key == Some(key))
+        })
+    }
+    /// Reveal the exact row after changing tabs or sorting.
+    pub fn focus_key(&mut self, key: ProcessKey, rows: &[ProcessRow], visible: usize) -> bool {
+        let Some(pos) = self.position_of(key, rows) else { self.selected = None; return false; };
+        self.selected = Some(key);
+        if pos < self.offset { self.offset = pos; }
+        else if pos >= self.offset.saturating_add(visible.max(1)) {
+            self.offset = pos.saturating_sub(visible.max(1) - 1);
+        }
+        self.clamp(visible);
+        true
+    }
     pub fn clamp(&mut self, visible: usize) {
         self.offset = self.offset.min(self.indices.len().saturating_sub(visible.max(1)));
     }
@@ -446,6 +463,24 @@ mod tests {
         assert_eq!(v.selected, None);
     }
     #[test]
+    fn focus_exact_process_reveals_row_and_rejects_reused_pid() {
+        let mut data = [row(1, Some(2.0)), row(2, Some(10.0)), row(3, Some(1.0))];
+        let key = data[2].key.unwrap();
+        let mut v = View::default();
+        v.rebuild(&data, 1);
+        assert!(v.focus_key(key, &data, 1));
+        assert_eq!(v.position_of(key, &data), Some(v.offset));
+        assert_eq!(v.selected, Some(key));
+        data[2].key = Some(ProcessKey { creation: key.creation + 1, ..key });
+        v.rebuild(&data, 1);
+        assert!(!v.focus_key(key, &data, 1));
+        assert_eq!(v.selected, None);
+        v.query = "app2".into();
+        v.rebuild(&data, 1);
+        assert!(!v.focus_key(data[0].key.unwrap(), &data, 1));
+    }
+
+    #[test]
     fn caption_controls_and_resize_regions_do_not_overlap() {
         assert_eq!(frame_hit(900,600,0,0,false),13);
         assert_eq!(frame_hit(900,600,899,599,false),17);
@@ -546,7 +581,9 @@ mod tests {
         let g=v.group_row(0).expect("highest aggregate");
         assert_eq!((g.count,g.cpu,g.working_set,g.threads),(2,Some(7.0),Some(7),21));
         v.select_line(0,&data);assert!(v.selected.is_none());
+        assert!(!v.focus_key(data[0].key.unwrap(),&data,10));
         assert!(v.toggle_group_line(0,&data,10));
+        assert!(v.focus_key(data[0].key.unwrap(),&data,10));
         assert_eq!(v.indices.len(),6);
         v.select_line(1,&data);assert!(v.selected.is_some());
         assert!(v.toggle_group_line(0,&data,10));assert!(v.selected.is_none());

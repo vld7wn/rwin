@@ -2,7 +2,7 @@ name: RWin foundation CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/taskmgr-context-menu]
   pull_request:
   workflow_dispatch:
 
@@ -120,6 +120,45 @@ jobs:
             }
           }
 
+      - name: Minute Eco benchmark and F9 comparison (task manager branch)
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/feature/taskmgr-context-menu'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path benchmark-results -Force | Out-Null
+          foreach ($case in @('signatures-on', 'signatures-off')) {
+            $arguments = @('--eco')
+            if ($case -eq 'signatures-off') { $arguments += '--no-signatures' }
+            $p = Start-Process -FilePath "$PWD\target\release\rwin-taskmgr.exe" -ArgumentList $arguments -PassThru
+            try {
+              Start-Sleep -Seconds 5
+              if ($p.HasExited) { throw "Monitor exited before Eco benchmark: $case" }
+              $json = & .\scripts\benchmark\measure-rwin.ps1 -Seconds 60 -SampleSeconds 5 -ProcessId $p.Id -Mode eco
+              Write-Output "Eco / $case"
+              $json | Write-Output
+              $data = $json | ConvertFrom-Json
+              if ($data.sample_count -lt 12 -or $data.working_set_mean_mib -le 0 -or $data.elapsed_seconds -lt 60) {
+                throw "Invalid minute benchmark: $case"
+              }
+              $json | Set-Content -Encoding utf8 "benchmark-results/eco-$case.json"
+              if ($data.working_set_mean_mib -gt 20 -or $data.average_cpu_percent_all_logical_processors -ge 1) {
+                Write-Warning "Eco target (<=20 MiB and <1% CPU) not met: $case"
+              }
+            } finally {
+              if (-not $p.HasExited) {
+                if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(5000)) { $p.Kill() }
+              }
+            }
+          }
+
+      - name: Upload minute Eco benchmark reports
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/feature/taskmgr-context-menu'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rwin-taskmgr-eco-minute
+          path: benchmark-results/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Read-only tree performance benchmark smoke test
         if: runner.os == 'Windows'
         shell: pwsh
@@ -217,6 +256,7 @@ jobs:
             'Keep mode and geometry unchanged until finished. Mean/max memory is sampled.'
             'CPU/memory values unavailable to the current user are displayed as dashes.'
             'Select one ordinary process and confirm before termination; protected processes are refused.'
+            'Task manager context preview: right-click a real process or use the keyboard context key. Details, PID/name/path copy, show file location, properties, and guarded termination.'
             'Optional independent developer benchmark: measure-rwin.ps1 (not required).',
             'No system replacement or installation is included.'
             'Source: https://github.com/vld7wn/rwin'
@@ -230,7 +270,7 @@ jobs:
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: rwin-v0.9.1-windows-x64
+          name: ${{ github.ref == 'refs/heads/feature/taskmgr-context-menu' && 'rwin-taskmgr-context-preview-windows-x64' || 'rwin-v0.9.1-windows-x64' }}
           path: dist/
           if-no-files-found: error
           retention-days: 7

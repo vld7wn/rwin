@@ -12,6 +12,7 @@ const INVALID_HANDLE_VALUE: Handle = -1_isize as Handle;
 const TH32CS_SNAPPROCESS: u32 = 0x2;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const PROCESS_TERMINATE: u32 = 1;
+const SYNCHRONIZE: u32 = 0x00100000;
 const TOKEN_QUERY: u32 = 8;
 const ERROR_NO_MORE_FILES: u32 = 18;
 
@@ -47,6 +48,7 @@ unsafe extern "system" {
     fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
     fn CloseHandle(handle: Handle) -> i32;
+    fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
     fn GetLastError() -> u32;
     fn GetCurrentProcess() -> Handle;
     fn GetWindowsDirectoryW(buffer: *mut u16, size: u32) -> u32;
@@ -302,6 +304,26 @@ fn image_path(process: Handle) -> Option<String> {
     if !ok || size == 0 || size as usize >= buffer.len() { return None; }
     String::from_utf16(&buffer[..size as usize]).ok()
 }
+pub(super) fn selected_image_path(key: ProcessKey) -> Result<String, String> {
+    if key.pid <= 4 || key.creation == 0 { return Err("Идентификатор недоступен".into()); }
+    // SAFETY: query and non-mutating liveness check only; no elevation or inheritance.
+    let handle = OwnedHandle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, key.pid) })
+        .ok_or("Процесс завершился или доступ запрещён")?;
+    let (mut creation, mut exit, mut kernel, mut user) =
+        (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
+    // SAFETY: live held process object, initialized writable FILETIME outputs.
+    // WAIT_TIMEOUT with zero timeout means the process is still running.
+    let valid = unsafe {
+        GetProcessTimes(handle.0, &mut creation, &mut exit, &mut kernel, &mut user) != 0
+            && creation.ticks() == key.creation && WaitForSingleObject(handle.0, 0) == 258
+    };
+    if !valid { return Err("Процесс завершился или его PID был переиспользован".into()); }
+    let path = image_path(handle.0).ok_or("Путь к файлу недоступен")?;
+    // SAFETY: same held object, zero-time check after the path was read.
+    if unsafe { WaitForSingleObject(handle.0, 0) } != 258 { return Err("Процесс завершился".into()); }
+    Ok(path)
+}
+
 fn windows_dir() -> Option<String> {
     let mut buffer = [0_u16; 1024];
     // SAFETY: initialized writable UTF-16 buffer with declared capacity.
@@ -361,6 +383,18 @@ mod tests {
     use super::*;
     use std::process::{Child, Command};
     use std::time::Duration;
+
+    #[test]
+    fn selected_image_path_requires_exact_live_identity() {
+        let own = std::process::id();
+        let mut sampler = super::super::Sampler::default();
+        let sample = sampler.sample().expect("snapshot");
+        let key = sample.processes.iter().find(|r| r.pid == own).and_then(|r| r.key).expect("own identity");
+        let actual = selected_image_path(key).expect("own image");
+        assert!(actual.to_ascii_lowercase().ends_with(".exe"));
+        assert!(selected_image_path(ProcessKey { creation: key.creation ^ 1, ..key }).is_err());
+        assert!(selected_image_path(ProcessKey { pid: 0, creation: 0 }).is_err());
+    }
 
     #[test]
     fn windows_directory_and_non_drive_images_are_refused() {
