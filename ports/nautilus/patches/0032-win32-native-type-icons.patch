@@ -29,7 +29,7 @@ diff --git a/src/nautilus-win32-type-icon.c b/src/nautilus-win32-type-icon.c
 new file mode 100644
 --- /dev/null
 +++ b/src/nautilus-win32-type-icon.c
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,197 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later */
 +#include "nautilus-win32-type-icon.h"
 +#include <stdlib.h>
@@ -114,6 +114,10 @@ new file mode 100644
 +#include <commctrl.h>
 +#include <commoncontrols.h>
 +
++/* MinGW declares IID_IImageList but some uuid import libraries omit it. */
++static const IID image_list_iid = {
++    0x46eb5926, 0x582e, 0x4017, {0x9f, 0xdf, 0xe8, 0x99, 0x8d, 0xaa, 0x09, 0x50}};
++
 +static bool
 +render_icon (HICON icon, unsigned size, uint8_t background, uint8_t *output)
 +{
@@ -180,7 +184,7 @@ new file mode 100644
 +    {
 +        int kind = size <= 16 ? SHIL_SMALL : size <= 32 ? SHIL_LARGE :
 +                   size <= 64 ? SHIL_EXTRALARGE : SHIL_JUMBO;
-+        if (SUCCEEDED (SHGetImageList (kind, &IID_IImageList, (void **) &list)) && list)
++        if (SUCCEEDED (SHGetImageList (kind, &image_list_iid, (void **) &list)) && list)
 +            IImageList_GetIcon (list, info.iIcon, ILD_TRANSPARENT, &icon);
 +    }
 +    if (list)
