@@ -558,3 +558,20 @@ package isolation and unsafe path rejection. CI now uses a Unicode + space
 preview directory and checks alias bytes and absence of reparse points.
 Windows runner privileges and real user account are not identical; wait for
 native CI and real-PC retest before claiming comprehensive first-run success.
+
+
+## Stage 35 — Unicode first-run paths (CI pending)
+
+The second real-PC log confirms 74 downloaded packages and 465 ordinary
+aliases, then a C++ filesystem character-conversion exception before the
+completion marker. Windows CI 53270411520 independently fails earlier on
+`tar.exe -T` because the Unicode preview path becomes question marks. This
+is not another missing dependency. Provisioning now uses a native CMD directory
+change into runtime and ASCII-relative paths for curl, tar (including its file
+list), schema/MIME and GIO helpers. The PowerShell hash and alias checks retain
+absolute Unicode environment paths; pixbuf loader directory remains absolute
+for its cache. A paired popd restores the original working directory on success
+and failure. Each post-download stage gets explicit diagnostic labels.
+A clean Windows replay of the exact stage 34 linked artifact with only the
+updated bootstrap, alongside the full native workflow, must pass before
+claiming Unicode first-run support. Real-PC acceptance is still pending.

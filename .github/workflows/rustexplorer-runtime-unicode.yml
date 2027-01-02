@@ -1,0 +1,75 @@
+name: RustExplorer - Unicode runtime replay
+on:
+  push:
+    branches: [feature/rustexplorer-nautilus-51.2]
+    paths: ['.github/workflows/rustexplorer-runtime-unicode.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  unicode-setup:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustexplorer-ucrt64-linked-development
+          path: _runtime-unicode-preview
+          repository: vld7wn/rwin
+          run-id: 53270411520
+          github-token: ${{ github.token }}
+      - name: Verify the exact stage 34 linked preview and replace only setup source
+        shell: pwsh
+        run: |
+          @'
+          import hashlib, os, pathlib, shutil
+          p=pathlib.Path('_runtime-unicode-preview')
+          inventory={n:h for h,n in (line.split('  ',1) for line in (p/'SHA256SUMS.txt').read_text(encoding='utf-8-sig').splitlines())}
+          files={x.relative_to(p).as_posix() for x in p.rglob('*') if x.is_file()}
+          assert set(inventory)==files-{'SHA256SUMS.txt'}
+          for n,h in inventory.items():
+              rel=pathlib.PurePosixPath(n)
+              assert not rel.is_absolute() and '..' not in rel.parts
+              assert hashlib.sha256((p/rel).read_bytes()).hexdigest()==h,n
+          assert not (p/'runtime').exists()
+          assert len((p/'runtime-copy-aliases.txt').read_text().splitlines())==465
+          launcher='tools/Prepare-RustExplorerRuntime.cmd'
+          for name in (launcher,'tests/test-local-runtime-plan.py','README.md'):
+              shutil.copyfile(pathlib.Path('ports/nautilus')/name,p/'source/nautilus-port'/name)
+          shutil.copyfile(pathlib.Path('ports/nautilus')/launcher,p/'Prepare-RustExplorerRuntime.cmd')
+          with (p/'README.txt').open('a', encoding='utf-8') as f:
+              f.write('\nNative Unicode runtime replay of stage 34 CI 53270411520.\nBootstrap source: '+os.environ['GITHUB_SHA']+'\n')
+          assert hashlib.sha256((p/'bin/RustExplorer.exe').read_bytes()).hexdigest()==inventory['bin/RustExplorer.exe']
+          for f in ('runtime-downloads.txt','runtime-dll-sha256.txt','runtime-copy-aliases.txt'):
+              assert hashlib.sha256((p/f).read_bytes()).hexdigest()==inventory[f]
+          (p/'SHA256SUMS.txt').write_text(''.join(f'{hashlib.sha256((p/n).read_bytes()).hexdigest()}  {n}\n' for n in sorted(files-{'SHA256SUMS.txt'})),encoding='utf-8')
+          print('Verified exact binary and runtime plan; only bootstrap and setup source changed')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Preview verification failed' }
+      - name: Provision and open real Russian GTK window in Unicode path
+        shell: powershell
+        run: |
+          $name = '_runtime replay ' + [char]0x0416 + [char]0x0438 + [char]0x0437 + [char]0x043D + [char]0x044C
+          Copy-Item -Recurse -LiteralPath '_runtime-unicode-preview' -Destination $name
+          $preview = (Resolve-Path -LiteralPath $name).Path
+          & 'ports/nautilus/tools/test-local-runtime.ps1' -Preview $preview
+          if ($LASTEXITCODE -ne 0) { throw 'Local runtime test failed' }
+          & 'ports/nautilus/tools/smoke-window.ps1' -Preview $preview -Logs (Join-Path $PWD '_runtime-unicode-logs') -Runtime (Join-Path $preview 'runtime\ucrt64') -Language ru
+      - name: Preserve verified Unicode runtime preview
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustexplorer-unicode-runtime-verified
+          path: _runtime-unicode-preview/
+          include-hidden-files: true
+      - name: Preserve diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustexplorer-unicode-runtime-diagnostics
+          path: _runtime-unicode-logs/
+          if-no-files-found: warn

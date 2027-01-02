@@ -234,3 +234,14 @@ verified package downloads, before DLL/hash and cache checks. No privilege
 change or execution-policy change. Native CI now verifies actual copy bytes
 and non-reparse attributes and provisions in a Unicode path with spaces.
 The new end-to-end Windows check and real-PC launch are pending.
+
+
+## Stage 35 — Unicode first-run path compatibility (CI pending)
+
+Stage 34 fixed the 465 translation aliases on the physical PC; the next
+failure was a C++ filesystem path-conversion error. CI 53270411520 also
+reproduced a Unicode absolute `tar -T` path failure. The bootstrap now uses
+an ASCII-relative command-line path from the native current directory for
+legacy tools and emits cache-generation progress. Hash verification and the
+no-elevation policy remain unchanged. The full Unicode path CI gate stays
+mandatory; do not infer a real-PC launch from compilation alone.

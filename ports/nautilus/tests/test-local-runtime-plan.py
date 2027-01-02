@@ -50,6 +50,17 @@ class PlanTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 plan.split_archive_files(plan.ISO_CODES, [f'ucrt64/share/locale/{locale}/LC_MESSAGES/iso_639.mo'])
 
+    def test_legacy_cli_receives_relative_runtime_paths(self):
+        # Regression for tar -T and C++ filesystem conversion under a Unicode
+        # parent. Windows CI additionally executes the script in that path.
+        cmd = (TOOL.parent / 'Prepare-RustExplorerRuntime.cmd').read_text(encoding='ascii')
+        self.assertIn(r'pushd "%DEST%" || goto fail', cmd)
+        self.assertIn(r'set "FILELIST=..\runtime-file-lists\%PACKAGE%.txt"', cmd)
+        self.assertIn(r'tar.exe" -xf "downloads\%FILENAME%" -T "%FILELIST%"', cmd)
+        self.assertIn(r'--output "downloads\%FILENAME%"', cmd)
+        self.assertIn(r'"ucrt64\bin\update-mime-database.exe" "ucrt64\share\mime"', cmd)
+        self.assertIn('if defined IN_RUNTIME popd', cmd)
+
     def test_reject_bad_package(self):
         good = 'mingw-w64-ucrt-x86_64-gtk4|4.24.2-1|mingw-w64-ucrt-x86_64-gtk4-4.24.2-1-any.pkg.tar.zst|' + 'a'*64 + '|1000|ucrt64'
         self.assertEqual(len(plan.parse_plan(good)), 1)
