@@ -1,0 +1,41 @@
+name: RustExplorer - actual GUI rename reproduction
+on:
+  push:
+    branches: [feature/rustexplorer-nautilus-51.2]
+    paths: ['.github/workflows/rustexplorer-rename-repro.yml', '.github/scripts/rustexplorer-rename-repro.ps1']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rename-repro:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustexplorer-unicode-runtime-verified
+          path: _rename-preview
+          repository: vld7wn/rwin
+          run-id: 53298173546
+          github-token: ${{ github.token }}
+      - name: Provision exact verified stage 35 runtime
+        shell: powershell
+        run: |
+          $preview = (Resolve-Path -LiteralPath '_rename-preview').Path
+          & 'ports/nautilus/tools/test-local-runtime.ps1' -Preview $preview
+      - name: Actual New Document then F2, existing empty file and folder
+        shell: powershell
+        run: |
+          $preview = (Resolve-Path -LiteralPath '_rename-preview').Path
+          & '.github/scripts/rustexplorer-rename-repro.ps1' -Preview $preview -Runtime (Join-Path $preview 'runtime\ucrt64') -Logs (Join-Path $PWD '_rename-logs')
+      - name: Preserve rename diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustexplorer-rename-repro-diagnostics
+          path: _rename-logs/
+          if-no-files-found: warn

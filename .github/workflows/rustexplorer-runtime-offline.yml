@@ -46,7 +46,10 @@ jobs:
           $out = & (Join-Path $fixture 'Prepare-RustExplorerRuntime.cmd') '--yes' 2>&1
           $rc = $LASTEXITCODE
           $out | Write-Host
+          Write-Host ('Expected non-zero exit code: ' + $rc)
           if ($rc -ne 11 -or ($out -join "`n") -notmatch 'Missing bundled package:' -or ($out -join "`n") -match 'Downloading mingw-' -or (Test-Path -LiteralPath (Join-Path $fixture 'runtime'))) { throw 'Offline missing-package gate failed' }
+          Write-Host 'PASS: missing package produces a local-only error and cleans partial runtime.'
+          exit 0
       - name: Prepare offline runtime and open real GTK UI with Internet proxy disabled
         shell: powershell
         run: |
